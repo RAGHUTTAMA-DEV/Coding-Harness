@@ -25,6 +25,12 @@ import {
   VerificationResult,
   TaskAnalysis
 } from "./verification";
+import {
+  BudgetManager,
+  StallDetector,
+  ExecutionBudgets,
+  StallTimeouts
+} from "./runtime";
 
 export interface AgentEvents {
   onTextChunk?: (text: string) => void;
@@ -64,6 +70,10 @@ export class Agent {
   private taskAnalyzer: TaskAnalyzer;
   private enableVerification: boolean = true;
   private maxVerificationCycles: number = 4;
+  private budgetManager?: BudgetManager;
+  private stallDetector?: StallDetector;
+  private shouldStop: boolean = false;
+  private requestedStopReason?: string;
 
   constructor(options: {
     client: ChatModelClient;
@@ -86,6 +96,10 @@ export class Agent {
     enableVerification?: boolean;
     maxVerificationCycles?: number;
     taskAnalyzer?: TaskAnalyzer;
+    budgets?: ExecutionBudgets;
+    stallTimeouts?: StallTimeouts;
+    budgetManager?: BudgetManager;
+    stallDetector?: StallDetector;
   }) {
     this.client = options.client;
     this.rl = options.rl;
@@ -101,6 +115,18 @@ export class Agent {
       options.enableVerification ??
       (options.verificationConfig !== undefined || options.verifier !== undefined);
     this.maxVerificationCycles = options.maxVerificationCycles ?? 4;
+
+    if (options.budgetManager) {
+      this.budgetManager = options.budgetManager;
+    } else if (options.budgets) {
+      this.budgetManager = new BudgetManager({ budgets: options.budgets });
+    }
+
+    if (options.stallDetector) {
+      this.stallDetector = options.stallDetector;
+    } else if (options.stallTimeouts) {
+      this.stallDetector = new StallDetector(options.stallTimeouts);
+    }
 
     if (this.mcpManager) {
       this.mcpManager.registerToolsWithHarness();
@@ -201,6 +227,31 @@ export class Agent {
 
   getFilesChanged(): string[] {
     return Array.from(this.filesChanged);
+  }
+
+  getBudgetManager(): BudgetManager | undefined {
+    return this.budgetManager;
+  }
+
+  setBudgetManager(manager: BudgetManager): void {
+    this.budgetManager = manager;
+  }
+
+  getStallDetector(): StallDetector | undefined {
+    return this.stallDetector;
+  }
+
+  setStallDetector(detector: StallDetector): void {
+    this.stallDetector = detector;
+  }
+
+  requestStop(reason: string = "Stop requested"): void {
+    this.shouldStop = true;
+    this.requestedStopReason = reason;
+  }
+
+  getRequestedStopReason(): string | undefined {
+    return this.requestedStopReason;
   }
 
   getSnapshotManager(): SnapshotManager {
@@ -464,11 +515,29 @@ Strict Guidelines:
       let finalAssistantText = "";
       let iterations = 0;
       let verificationCycle = 1;
+      this.shouldStop = false;
+      this.requestedStopReason = undefined;
 
       while (keepLooping) {
+        if (this.shouldStop) {
+          keepLooping = false;
+          finalAssistantText = this.requestedStopReason || "Execution halted by stop request.";
+          break;
+        }
+
         iterations++;
         if (this.maxIterations !== undefined && iterations > this.maxIterations) {
           throw new Error(`Max iterations cap of ${this.maxIterations} reached.`);
+        }
+
+        if (this.budgetManager) {
+          const budgetCheck = this.budgetManager.recordIteration();
+          if (budgetCheck.exceeded) {
+            this.requestedStopReason = budgetCheck.reason;
+            keepLooping = false;
+            finalAssistantText = `Execution stopped: ${budgetCheck.reason}`;
+            break;
+          }
         }
         // Handle user steering interruption
         if (this.isInterrupted) {
@@ -494,6 +563,8 @@ Strict Guidelines:
           }
         }
         const payload = this.contextManager.getPayload();
+
+        this.stallDetector?.recordModelRequest();
 
         // Stream the response from the LLM 
         let assistantMessage;
@@ -528,9 +599,21 @@ Strict Guidelines:
           throw new Error("Failed to retrieve completion from Ollama client.");
         }
 
+        this.stallDetector?.recordModelResponse();
+
         this.contextManager.addMessage(assistantMessage);
         this.contextManager.updateTokens(assistantMessage);
         finalAssistantText = assistantMessage.content;
+
+        if (this.budgetManager) {
+          const tokenBudgetCheck = this.budgetManager.recordTokens(this.getTotalTokens());
+          if (tokenBudgetCheck.exceeded) {
+            this.requestedStopReason = tokenBudgetCheck.reason;
+            keepLooping = false;
+            finalAssistantText = `Execution stopped: ${tokenBudgetCheck.reason}`;
+            break;
+          }
+        }
 
         const toolCalls = assistantMessage.tool_calls;
         if (!toolCalls || toolCalls.length === 0) {
@@ -612,6 +695,8 @@ Strict Guidelines:
             let result = "";
             let toolArgs: any = toolCall.function.arguments;
 
+            this.stallDetector?.recordToolStart(toolCall.function.name);
+
             if (!tool) {
               result = `Error: Tool '${toolCall.function.name}' not found in registry.`;
             } else {
@@ -658,6 +743,16 @@ Strict Guidelines:
                     }
                   }
                 }
+              }
+            }
+
+            this.stallDetector?.recordToolEnd();
+
+            if (this.budgetManager) {
+              this.budgetManager.recordFilesChanged(this.filesChanged.size);
+              const toolBudgetCheck = this.budgetManager.recordToolCall(1);
+              if (toolBudgetCheck.exceeded) {
+                this.requestStop(toolBudgetCheck.reason);
               }
             }
 
@@ -747,6 +842,7 @@ Strict Guidelines:
             });
           }
 
+          this.stallDetector?.recordToolStart("parallel_tools");
           // 2. Run approved tools in parallel
           const results = await Promise.all(
             preparedCalls.map(async (item) => {
@@ -781,6 +877,15 @@ Strict Guidelines:
               return { toolCall, result };
             })
           );
+          this.stallDetector?.recordToolEnd();
+
+          if (this.budgetManager) {
+            this.budgetManager.recordFilesChanged(this.filesChanged.size);
+            const toolBudgetCheck = this.budgetManager.recordToolCall(results.length);
+            if (toolBudgetCheck.exceeded) {
+              this.requestStop(toolBudgetCheck.reason);
+            }
+          }
 
           // 3. Process results sequentially (callbacks and adding messages in original order)
           for (const item of results) {

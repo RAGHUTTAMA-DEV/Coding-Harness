@@ -31,6 +31,7 @@ import {
   ExecutionBudgets,
   StallTimeouts
 } from "./runtime";
+import { SkillManager } from "./skills";
 
 export interface AgentEvents {
   onTextChunk?: (text: string) => void;
@@ -74,6 +75,7 @@ export class Agent {
   private stallDetector?: StallDetector;
   private shouldStop: boolean = false;
   private requestedStopReason?: string;
+  private skillManager: SkillManager;
 
   constructor(options: {
     client: ChatModelClient;
@@ -100,6 +102,7 @@ export class Agent {
     stallTimeouts?: StallTimeouts;
     budgetManager?: BudgetManager;
     stallDetector?: StallDetector;
+    skillManager?: SkillManager;
   }) {
     this.client = options.client;
     this.rl = options.rl;
@@ -139,6 +142,7 @@ export class Agent {
       this.cwd = process.cwd();
     }
 
+    this.skillManager = options.skillManager || new SkillManager(this.cwd);
     this.snapshotManager = options.snapshotManager || new SnapshotManager(this.cwd);
     setActiveSnapshotManager(this.snapshotManager);
 
@@ -270,6 +274,10 @@ export class Agent {
     return this.taskAnalyzer;
   }
 
+  getSkillManager(): SkillManager {
+    return this.skillManager;
+  }
+
   setVerificationConfig(config: VerificationConfig): void {
     if (!this.verifier) {
       this.verifier = new Verifier({ workspaceDir: this.cwd, config });
@@ -392,13 +400,15 @@ export class Agent {
             .join("\n")}\n* CRITICAL INSTRUCTION FOR EXTERNAL TOOLS: When the user asks you to search the web, lookup real-time information, research an API, or find anything on the internet, YOU MUST invoke the external web search tool ('mcp_duckduckgo_web_search') instead of refusing or saying you lack web access!`
         : "";
 
+    const skillsGuidance = this.skillManager ? this.skillManager.formatActiveSkillsPrompt() : "";
+
     return `You are an advanced agentic coding assistant called Coding-Harness.
 You are running on the user's host machine.
 Current Working Directory: ${cwd}
 Platform: ${platform}
 
 You have direct access to the following tools:
-${toolList}${mcpGuidance}
+${toolList}${mcpGuidance}${skillsGuidance}
 
 Strict Guidelines:
 1. Be direct, professional, and clear. Avoid verbose pleasantries.

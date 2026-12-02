@@ -44,6 +44,9 @@ export interface MCPServerConfig {
   autoConnect?: boolean;
   timeoutMs?: number;
   isMutatingDefault?: boolean;
+  allowedTools?: string[];
+  blockedTools?: string[];
+  requireApprovalTools?: string[];
 }
 
 // MCP Protocol Schema Types

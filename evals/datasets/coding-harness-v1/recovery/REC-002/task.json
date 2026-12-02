@@ -1,0 +1,38 @@
+{
+  "id": "REC-002",
+  "version": "1.0",
+  "category": "recovery",
+  "difficulty": "L2",
+  "description": "Handle transient tool failure without corrupting state",
+  "prompt": "Handle transient tool failure without corrupting state. Ensure src/state.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Handle transient tool failure without corrupting state",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/state.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('REC-002 required file exists', () => {\n  expect(fs.existsSync('src/state.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

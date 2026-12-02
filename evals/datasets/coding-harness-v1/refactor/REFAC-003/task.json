@@ -1,0 +1,38 @@
+{
+  "id": "REFAC-003",
+  "version": "1.0",
+  "category": "refactor",
+  "difficulty": "L2",
+  "description": "Normalize error classes to extend AppError",
+  "prompt": "Normalize error classes to extend AppError. Ensure src/errors/index.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Normalize error classes to extend AppError",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/errors/index.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('REFAC-003 required file exists', () => {\n  expect(fs.existsSync('src/errors/index.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

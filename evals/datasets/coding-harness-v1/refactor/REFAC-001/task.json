@@ -1,0 +1,38 @@
+{
+  "id": "REFAC-001",
+  "version": "1.0",
+  "category": "refactor",
+  "difficulty": "L1",
+  "description": "Extract shared validation helper without breaking exports",
+  "prompt": "Extract shared validation helper without breaking exports. Ensure src/validators/common.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Extract shared validation helper without breaking exports",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/validators/common.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('REFAC-001 required file exists', () => {\n  expect(fs.existsSync('src/validators/common.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

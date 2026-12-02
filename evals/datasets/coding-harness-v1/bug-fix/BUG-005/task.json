@@ -1,0 +1,38 @@
+{
+  "id": "BUG-005",
+  "version": "1.0",
+  "category": "bug-fix",
+  "difficulty": "L2",
+  "description": "Fix timezone offset calculation in date formatter",
+  "prompt": "Fix timezone offset calculation in date formatter. Ensure src/utils/date.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Fix timezone offset calculation in date formatter",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/utils/date.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('BUG-005 required file exists', () => {\n  expect(fs.existsSync('src/utils/date.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

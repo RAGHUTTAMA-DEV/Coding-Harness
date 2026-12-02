@@ -1,0 +1,38 @@
+{
+  "id": "BUG-004",
+  "version": "1.0",
+  "category": "bug-fix",
+  "difficulty": "L2",
+  "description": "Fix async race condition in debounced queue",
+  "prompt": "Fix async race condition in debounced queue. Ensure src/queue/debounce.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Fix async race condition in debounced queue",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/queue/debounce.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('BUG-004 required file exists', () => {\n  expect(fs.existsSync('src/queue/debounce.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

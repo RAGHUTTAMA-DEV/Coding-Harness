@@ -13,6 +13,7 @@ import {
   checkpointRollbackTool,
   checkpointListTool
 } from "./checkpoint";
+import { memoryReadTool, memoryWriteTool, memoryDeleteTool } from "./memory";
 import { Tool } from "./types";
 
 export type { Tool };
@@ -32,7 +33,10 @@ export const builtInTools: Tool[] = [
   subAgentTool,
   checkpointCreateTool,
   checkpointRollbackTool,
-  checkpointListTool
+  checkpointListTool,
+  memoryReadTool,
+  memoryWriteTool,
+  memoryDeleteTool
 ];
 
 export const tools: Tool[] = [...builtInTools];

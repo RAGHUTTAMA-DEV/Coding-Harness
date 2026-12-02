@@ -1,0 +1,38 @@
+{
+  "id": "NAV-001",
+  "version": "1.0",
+  "category": "repo-navigation",
+  "difficulty": "L1",
+  "description": "Locate auth middleware and document token flow",
+  "prompt": "Locate auth middleware and document token flow. Ensure NOTES.md is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Locate auth middleware and document token flow",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "NOTES.md"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('NAV-001 required file exists', () => {\n  expect(fs.existsSync('NOTES.md')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

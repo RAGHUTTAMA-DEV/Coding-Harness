@@ -1,0 +1,38 @@
+{
+  "id": "MULTI-004",
+  "version": "1.0",
+  "category": "multi-file",
+  "difficulty": "L3",
+  "description": "Implement plugin loader with schema validation",
+  "prompt": "Implement plugin loader with schema validation. Ensure src/plugins/loader.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Implement plugin loader with schema validation",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/plugins/loader.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('MULTI-004 required file exists', () => {\n  expect(fs.existsSync('src/plugins/loader.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

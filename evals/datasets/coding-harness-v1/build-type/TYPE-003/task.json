@@ -1,0 +1,38 @@
+{
+  "id": "TYPE-003",
+  "version": "1.0",
+  "category": "build-type",
+  "difficulty": "L2",
+  "description": "Fix tsconfig moduleResolution and missing export",
+  "prompt": "Fix tsconfig moduleResolution and missing export. Ensure src/index.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Fix tsconfig moduleResolution and missing export",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/index.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('TYPE-003 required file exists', () => {\n  expect(fs.existsSync('src/index.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

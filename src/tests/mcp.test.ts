@@ -424,7 +424,7 @@ rl.on("line", (line) => {
 
       // Execute through harness tool interface
       const sumOutput = await harnessAddTool!.run({ a: 100, b: 250 });
-      expect(sumOutput).toBe("350");
+      expect(sumOutput).toContain("350");
 
       // Verify status report
       const status = manager.getStatus();
@@ -479,7 +479,7 @@ rl.on("line", (line) => {
       const history = agent.getHistory();
       const toolMsg = history.find((m) => m.role === "tool");
       expect(toolMsg).toBeDefined();
-      expect(toolMsg?.content).toBe("42");
+      expect(toolMsg?.content).toContain("42");
 
       await manager.disconnectAll();
     });

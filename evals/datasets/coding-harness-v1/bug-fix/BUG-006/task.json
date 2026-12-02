@@ -1,0 +1,38 @@
+{
+  "id": "BUG-006",
+  "version": "1.0",
+  "category": "bug-fix",
+  "difficulty": "L2",
+  "description": "Fix CSV escaping for embedded quotes and commas",
+  "prompt": "Fix CSV escaping for embedded quotes and commas. Ensure src/utils/csv.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Fix CSV escaping for embedded quotes and commas",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/utils/csv.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('BUG-006 required file exists', () => {\n  expect(fs.existsSync('src/utils/csv.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "id": "TEST-002",
+  "version": "1.0",
+  "category": "testing",
+  "difficulty": "L2",
+  "description": "Write edge-case tests for pagination helper",
+  "prompt": "Write edge-case tests for pagination helper. Ensure src/utils/paginate.test.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Write edge-case tests for pagination helper",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/utils/paginate.test.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('TEST-002 required file exists', () => {\n  expect(fs.existsSync('src/utils/paginate.test.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

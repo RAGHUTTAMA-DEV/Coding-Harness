@@ -1,0 +1,38 @@
+{
+  "id": "TEST-003",
+  "version": "1.0",
+  "category": "testing",
+  "difficulty": "L2",
+  "description": "Write integration tests for in-memory store CRUD",
+  "prompt": "Write integration tests for in-memory store CRUD. Ensure src/store/memoryStore.test.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Write integration tests for in-memory store CRUD",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/store/memoryStore.test.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('TEST-003 required file exists', () => {\n  expect(fs.existsSync('src/store/memoryStore.test.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

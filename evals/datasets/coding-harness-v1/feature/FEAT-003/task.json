@@ -1,0 +1,38 @@
+{
+  "id": "FEAT-003",
+  "version": "1.0",
+  "category": "feature",
+  "difficulty": "L2",
+  "description": "Add token-bucket rate limiter middleware",
+  "prompt": "Add token-bucket rate limiter middleware. Ensure src/middleware/rateLimit.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Add token-bucket rate limiter middleware",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/middleware/rateLimit.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('FEAT-003 required file exists', () => {\n  expect(fs.existsSync('src/middleware/rateLimit.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

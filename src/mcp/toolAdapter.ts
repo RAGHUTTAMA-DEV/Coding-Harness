@@ -3,6 +3,7 @@ import { MCPToolDefinition, MCPToolCallResult } from "./types";
 import { McpClient } from "./client";
 import { PolicyEngine } from "../guardrails/policyEngine";
 import { GuardrailContext } from "../guardrails/types";
+import { SecretScanner } from "../guardrails/secretScanner";
 
 const MUTATING_PATTERNS = [
   /write/i,
@@ -24,10 +25,22 @@ const MUTATING_PATTERNS = [
   /patch/i
 ];
 
+export interface McpAuditEvent {
+  timestamp: string;
+  serverId: string;
+  mcpToolName: string;
+  adaptedName: string;
+  status: "allowed" | "blocked" | "error" | "ok";
+  durationMs: number;
+  detail?: string;
+}
+
 export interface McpAdapterOptions {
   namePrefix?: string;
+  existingToolNames?: Set<string>;
   policyEngine?: PolicyEngine;
   getGuardrailContext?: () => GuardrailContext;
+  onAuditEvent?: (event: McpAuditEvent) => void;
 }
 
 export class McpToolAdapter {
@@ -41,7 +54,14 @@ export class McpToolAdapter {
   ): Tool {
     const serverId = client.config.id;
     const prefix = options.namePrefix ?? `mcp_${serverId}_`;
-    const adaptedName = `${prefix}${mcpTool.name}`;
+    let adaptedName = `${prefix}${mcpTool.name}`;
+    if (options.existingToolNames) {
+      let suffix = 2;
+      while (options.existingToolNames.has(adaptedName)) {
+        adaptedName = `${prefix}${mcpTool.name}_${suffix++}`;
+      }
+      options.existingToolNames.add(adaptedName);
+    }
 
     // Determine mutating status
     let isMutating = client.config.isMutatingDefault ?? false;
@@ -64,10 +84,34 @@ export class McpToolAdapter {
       },
       isMutating,
       run: async (args: any): Promise<string> => {
+        const startedAt = Date.now();
+        const emitAudit = (status: McpAuditEvent["status"], detail?: string) => {
+          options.onAuditEvent?.({
+            timestamp: new Date().toISOString(),
+            serverId,
+            mcpToolName: mcpTool.name,
+            adaptedName,
+            status,
+            durationMs: Date.now() - startedAt,
+            detail
+          });
+        };
+
+        // 0. Per-server / per-tool policy check
+        if (client.config.blockedTools?.includes(mcpTool.name)) {
+          emitAudit("blocked", "Tool blocked by server policy");
+          return `Error: MCP tool '${mcpTool.name}' on server '${serverId}' is blocked by server policy.`;
+        }
+        if (client.config.allowedTools && !client.config.allowedTools.includes(mcpTool.name)) {
+          emitAudit("blocked", "Tool not in server allowedTools list");
+          return `Error: MCP tool '${mcpTool.name}' on server '${serverId}' is not in the server's allowedTools list.`;
+        }
+
         // 1. Schema Validation
         const parsedArgs = args && typeof args === "object" ? args : {};
         const validationError = McpToolAdapter.validateSchema(parsedArgs, mcpTool);
         if (validationError) {
+          emitAudit("error", validationError);
           return `Error: Invalid arguments for tool '${adaptedName}': ${validationError}`;
         }
 
@@ -77,19 +121,24 @@ export class McpToolAdapter {
           const evaluation = await options.policyEngine.evaluate(adaptedName, parsedArgs, context);
 
           if (evaluation.decision === "DENY") {
+            emitAudit("blocked", evaluation.reason || "PolicyEngine DENY");
             return `Error: Guardrail Blocked (${evaluation.violatingPolicy || "PolicyEngine"}): ${
               evaluation.reason || "Action violates security policies."
             }`;
           }
 
-          if (evaluation.decision === "ASK" && !context.autoConfirm) {
-            // Permission request through policy engine if interactive check is desired
+          const requiresApproval =
+            evaluation.decision === "ASK" ||
+            client.config.requireApprovalTools?.includes(mcpTool.name);
+
+          if (requiresApproval && !context.autoConfirm) {
             const permitted = await options.policyEngine.checkPermission(
               adaptedName,
               parsedArgs,
               context
             );
             if (!permitted) {
+              emitAudit("blocked", "User declined authorization");
               return `Error: Guardrail authorization declined for tool '${adaptedName}'.`;
             }
           }
@@ -98,8 +147,15 @@ export class McpToolAdapter {
         // 3. Execution via MCP Client
         try {
           const result: MCPToolCallResult = await client.callTool(mcpTool.name, parsedArgs);
-          return McpToolAdapter.formatResult(result);
+          const formatted = SecretScanner.redact(McpToolAdapter.formatResult(result));
+          if (result.isError) {
+            emitAudit("error", "MCP tool returned isError=true");
+            return formatted;
+          }
+          emitAudit("ok");
+          return `[Untrusted MCP Output: ${serverId}/${mcpTool.name}]\n${formatted}`;
         } catch (err: any) {
+          emitAudit("error", err.message);
           return `Error executing MCP tool '${adaptedName}': ${err.message}`;
         }
       }

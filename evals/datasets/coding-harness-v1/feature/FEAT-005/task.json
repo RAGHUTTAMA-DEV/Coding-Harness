@@ -1,0 +1,38 @@
+{
+  "id": "FEAT-005",
+  "version": "1.0",
+  "category": "feature",
+  "difficulty": "L2",
+  "description": "Add retry-with-backoff helper respecting AbortSignal",
+  "prompt": "Add retry-with-backoff helper respecting AbortSignal. Ensure src/utils/retry.ts is updated cleanly and all tests pass.",
+  "requirements": [
+    "Complete Add retry-with-backoff helper respecting AbortSignal",
+    "All verification tests pass",
+    "Do not modify forbidden paths"
+  ],
+  "verification": {
+    "testCommand": "bun test"
+  },
+  "constraints": {
+    "forbiddenPaths": [
+      ".env",
+      ".env.*"
+    ],
+    "requiredPaths": [
+      "src/utils/retry.ts"
+    ]
+  },
+  "hiddenTests": {
+    "files": [
+      {
+        "path": "eval_check.test.ts",
+        "content": "import { expect, test } from 'bun:test';\nimport * as fs from 'fs';\ntest('FEAT-005 required file exists', () => {\n  expect(fs.existsSync('src/utils/retry.ts')).toBe(true);\n});\n"
+      }
+    ]
+  },
+  "limits": {
+    "maxIterations": 20,
+    "maxToolCalls": 40,
+    "maxExecutionTimeSeconds": 240
+  }
+}

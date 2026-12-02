@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import * as path from "path";
-import { Tool } from "./types";
+import { Tool, ToolExecutionContext } from "./types";
 
 export const editTool: Tool = {
   name: "edit_file",
@@ -32,9 +32,14 @@ export const editTool: Tool = {
     required: ["path", "search", "replace"]
   },
   isMutating: true,
-  async run(args: { path: string; search: string; replace: string; startLine?: number; endLine?: number }): Promise<string> {
+  metadata: { effect: "write", concurrency: "serial", idempotent: false },
+  async run(
+    args: { path: string; search: string; replace: string; startLine?: number; endLine?: number },
+    context?: ToolExecutionContext
+  ): Promise<string> {
     try {
-      const targetPath = path.resolve(args.path);
+      const baseDir = context?.cwd || process.cwd();
+      const targetPath = path.resolve(baseDir, args.path);
       
       // Check if file exists
       try {

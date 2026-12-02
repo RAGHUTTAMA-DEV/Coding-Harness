@@ -1,7 +1,14 @@
 import * as readline from "readline";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { GuardrailContext, GuardrailEvaluationResult, GuardrailPolicy, PolicyDecision } from "./types";
+import {
+  ApprovalRecord,
+  GuardrailContext,
+  GuardrailEvaluationResult,
+  GuardrailPolicy,
+  PermissionProfile,
+  PolicyDecision
+} from "./types";
 import { PathPolicy } from "./pathPolicy";
 import { CommandPolicy } from "./commandPolicy";
 import { SecretScanner } from "./secretScanner";
@@ -11,9 +18,13 @@ import { computeDiff, formatDiff } from "../utils/diff";
 import { applyEditContent } from "../tools/edit";
 
 export class PolicyEngine {
+  public static readonly POLICY_VERSION = "2.0.0";
   private policies: GuardrailPolicy[] = [];
+  private approvalHistory: ApprovalRecord[] = [];
+  private defaultProfile: PermissionProfile;
 
-  constructor(customPolicies?: GuardrailPolicy[]) {
+  constructor(customPolicies?: GuardrailPolicy[], defaultProfile: PermissionProfile = "workspace-write") {
+    this.defaultProfile = defaultProfile;
     if (customPolicies) {
       this.policies = customPolicies;
     } else {
@@ -25,6 +36,31 @@ export class PolicyEngine {
         new NetworkPolicy()
       ];
     }
+  }
+
+  getApprovalHistory(): ApprovalRecord[] {
+    return [...this.approvalHistory];
+  }
+
+  private recordApproval(
+    toolName: string,
+    evaluation: GuardrailEvaluationResult,
+    approved: boolean,
+    profile: PermissionProfile,
+    source: ApprovalRecord["source"],
+    reasonOverride?: string
+  ): void {
+    this.approvalHistory.push({
+      timestamp: new Date().toISOString(),
+      policyVersion: PolicyEngine.POLICY_VERSION,
+      toolName,
+      decision: evaluation.decision,
+      approved,
+      profile,
+      risk: evaluation.risk,
+      reason: reasonOverride || evaluation.reason,
+      source
+    });
   }
 
   /**
@@ -42,6 +78,43 @@ export class PolicyEngine {
     args: any,
     context: GuardrailContext
   ): Promise<GuardrailEvaluationResult> {
+    const profile: PermissionProfile = context.profile || this.defaultProfile;
+
+    // 0. Per-tool allow/block restrictions
+    if (context.blockedTools && context.blockedTools.includes(toolName)) {
+      return {
+        decision: "DENY",
+        risk: "HIGH",
+        reason: `Tool '${toolName}' is explicitly blocked by policy.`,
+        violatingPolicy: "toolRestriction"
+      };
+    }
+    if (context.allowedTools && !context.allowedTools.includes(toolName)) {
+      return {
+        decision: "DENY",
+        risk: "HIGH",
+        reason: `Tool '${toolName}' is not in the allowed tools list.`,
+        violatingPolicy: "toolRestriction"
+      };
+    }
+
+    // 0b. Read-only profile strictly blocks mutating tools
+    const mutatingTools = new Set([
+      "write_file",
+      "edit_file",
+      "run_command",
+      "todo_write",
+      "rollback_checkpoint"
+    ]);
+    if (profile === "read-only" && mutatingTools.has(toolName)) {
+      return {
+        decision: "DENY",
+        risk: "HIGH",
+        reason: `Profile 'read-only' denies mutating tool '${toolName}'.`,
+        violatingPolicy: "permissionProfile"
+      };
+    }
+
     let finalDecision: PolicyDecision = "ALLOW";
     let highestRisk: GuardrailEvaluationResult["risk"] = "LOW";
     let finalReason: string | undefined;
@@ -54,8 +127,11 @@ export class PolicyEngine {
       CRITICAL: 4
     };
 
+    const effectiveContext: GuardrailContext =
+      profile === "trusted" ? context : { ...context, autoConfirm: false };
+
     for (const policy of this.policies) {
-      const result = await policy.evaluate(toolName, args, context);
+      const result = await policy.evaluate(toolName, args, effectiveContext);
 
       // DENY is terminal and takes absolute precedence
       if (result.decision === "DENY") {
@@ -97,11 +173,13 @@ export class PolicyEngine {
     rl?: readline.Interface
   ): Promise<boolean> {
     const evaluation = await this.evaluate(toolName, args, context);
+    const profile: PermissionProfile = context.profile || this.defaultProfile;
 
-    // 1. Strict DENY
+    // 1. Strict DENY (terminal: never overridden by autoConfirm or headless)
     if (evaluation.decision === "DENY") {
       console.error(`\n\x1b[1m\x1b[31m✖ Guardrail Blocked (${evaluation.violatingPolicy || "PolicyEngine"}):\x1b[0m`);
       console.error(`\x1b[31m${evaluation.reason || "Action violates security policies."}\x1b[0m\n`);
+      this.recordApproval(toolName, evaluation, false, profile, "policy");
       return false;
     }
 
@@ -110,15 +188,37 @@ export class PolicyEngine {
       if (toolName === "run_command" && args.command) {
         console.error(`\x1b[90m✔ Guardrail Auto-Approve: ${args.command}\x1b[0m`);
       }
+      this.recordApproval(toolName, evaluation, true, profile, "policy");
       return true;
     }
 
-    // 3. ASK decision
-    if (context.autoConfirm) {
+    // 3. ASK decision — governed by PermissionProfile and autoConfirm
+    if (profile === "untrusted" && (evaluation.risk === "HIGH" || evaluation.risk === "CRITICAL" || context.headless)) {
+      const reason = `Profile 'untrusted' denies ${evaluation.risk}-risk or headless ASK for '${toolName}'.`;
+      console.error(`\x1b[31m✖ ${reason}\x1b[0m`);
+      this.recordApproval(toolName, evaluation, false, profile, "headless_profile", reason);
+      return false;
+    }
+
+    const canAutoApproveAsk =
+      Boolean(context.autoConfirm) &&
+      (profile === "trusted" ||
+        (profile === "workspace-write" && (evaluation.risk === "LOW" || evaluation.risk === "MEDIUM")) ||
+        (profile === "untrusted" && evaluation.risk === "LOW" && !context.headless));
+
+    if (canAutoApproveAsk) {
       if (toolName === "run_command" && args.command) {
-        console.error(`\x1b[33m✔ Guardrail Auto-Confirm (${evaluation.risk} Risk): ${args.command}\x1b[0m`);
+        console.error(`\x1b[33m✔ Guardrail Auto-Confirm (${evaluation.risk} Risk, ${profile}): ${args.command}\x1b[0m`);
       }
+      this.recordApproval(toolName, evaluation, true, profile, "auto_confirm");
       return true;
+    }
+
+    if (context.headless) {
+      const reason = `Headless profile '${profile}' does not auto-approve ${evaluation.risk}-risk '${toolName}'.`;
+      console.error(`\x1b[31m✖ ${reason}\x1b[0m`);
+      this.recordApproval(toolName, evaluation, false, profile, "headless_profile", reason);
+      return false;
     }
 
     // Interactive prompt for user confirmation
@@ -167,7 +267,9 @@ export class PolicyEngine {
     return new Promise((resolve) => {
       if (rl) {
         rl.question(promptText, (answer) => {
-          resolve(answer.trim().toLowerCase() === "y");
+          const ok = answer.trim().toLowerCase() === "y";
+          this.recordApproval(toolName, evaluation, ok, profile, "user");
+          resolve(ok);
         });
       } else {
         const tempRl = readline.createInterface({
@@ -176,7 +278,9 @@ export class PolicyEngine {
         });
         tempRl.question(promptText, (answer) => {
           tempRl.close();
-          resolve(answer.trim().toLowerCase() === "y");
+          const ok = answer.trim().toLowerCase() === "y";
+          this.recordApproval(toolName, evaluation, ok, profile, "user");
+          resolve(ok);
         });
       }
     });

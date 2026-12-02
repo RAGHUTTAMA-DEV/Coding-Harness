@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import * as path from "path";
-import { Tool } from "./types";
+import { Tool, ToolExecutionContext } from "./types";
 
 const TODO_FILE_NAME = ".todo.md";
 
@@ -12,9 +12,11 @@ export const todoReadTool: Tool = {
     properties: {}
   },
   isMutating: false,
-  async run(): Promise<string> {
+  metadata: { effect: "read", concurrency: "parallel", idempotent: true },
+  async run(_args?: any, context?: ToolExecutionContext): Promise<string> {
     try {
-      const todoPath = path.resolve(process.cwd(), TODO_FILE_NAME);
+      const baseDir = context?.cwd || process.cwd();
+      const todoPath = path.resolve(baseDir, TODO_FILE_NAME);
       try {
         await fs.access(todoPath);
       } catch {
@@ -43,9 +45,11 @@ export const todoWriteTool: Tool = {
     required: ["content"]
   },
   isMutating: true,
-  async run(args: { content: string }): Promise<string> {
+  metadata: { effect: "write", concurrency: "serial", idempotent: true },
+  async run(args: { content: string }, context?: ToolExecutionContext): Promise<string> {
     try {
-      const todoPath = path.resolve(process.cwd(), TODO_FILE_NAME);
+      const baseDir = context?.cwd || process.cwd();
+      const todoPath = path.resolve(baseDir, TODO_FILE_NAME);
       await fs.writeFile(todoPath, args.content, "utf-8");
       return `Successfully updated task list in '${TODO_FILE_NAME}'.`;
     } catch (err: any) {

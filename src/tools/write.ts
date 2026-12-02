@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import * as path from "path";
-import { Tool } from "./types";
+import { Tool, ToolExecutionContext } from "./types";
 
 export const writeTool: Tool = {
   name: "write_file",
@@ -20,9 +20,11 @@ export const writeTool: Tool = {
     required: ["path", "content"]
   },
   isMutating: true,
-  async run(args: { path: string; content: string }): Promise<string> {
+  metadata: { effect: "write", concurrency: "serial", idempotent: true },
+  async run(args: { path: string; content: string }, context?: ToolExecutionContext): Promise<string> {
     try {
-      const targetPath = path.resolve(args.path);
+      const baseDir = context?.cwd || process.cwd();
+      const targetPath = path.resolve(baseDir, args.path);
       const parentDir = path.dirname(targetPath);
       
       // Ensure the parent directory exists

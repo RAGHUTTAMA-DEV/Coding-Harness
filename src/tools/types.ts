@@ -2,6 +2,7 @@ import type { ChatModelClient } from "../client";
 import type { PolicyEngine } from "../guardrails/policyEngine";
 import type { SnapshotManager } from "../snapshots";
 import type { BudgetManager } from "../runtime/budgetManager";
+import type { ExecutionBackend } from "../sandbox/executionBackend";
 
 export interface SubAgentLifecycleEvent {
   type: "started" | "completed" | "failed" | "budget_exhausted";
@@ -11,13 +12,24 @@ export interface SubAgentLifecycleEvent {
   detail?: string;
 }
 
-export interface ToolContext {
+export interface FileReadState {
+  path: string;
+  readAt: number;
+  mtimeMs?: number;
+}
+
+export interface ToolExecutionContext {
+  runId: string;
   cwd: string;
   client: ChatModelClient;
   policyEngine?: PolicyEngine;
   snapshotManager?: SnapshotManager;
   budgetManager?: BudgetManager;
+  executionBackend?: ExecutionBackend;
   abortSignal?: AbortSignal;
+  readFiles?: Map<string, FileReadState>;
+  changedFiles?: Set<string>;
+  emitEvent?: (event: Record<string, any>) => void;
   agentId: string;
   parentAgentId?: string;
   delegationDepth: number;
@@ -29,7 +41,17 @@ export interface ToolContext {
   onSubAgentEvent?: (event: SubAgentLifecycleEvent) => void;
 }
 
-export interface Tool {
+export type ToolContext = ToolExecutionContext;
+
+export interface ToolMetadata {
+  effect: "read" | "write" | "external";
+  concurrency: "parallel" | "serial";
+  idempotent: boolean;
+  timeoutMs?: number;
+  requiresApproval?: boolean;
+}
+
+export interface Tool<TArgs = any, TResult = string> {
   name: string;
   description: string;
   input_schema: {
@@ -38,5 +60,6 @@ export interface Tool {
     required?: string[];
   };
   isMutating: boolean;
-  run(args: any, context?: ToolContext): Promise<string> | string;
+  metadata?: ToolMetadata;
+  run(args: TArgs, context?: ToolExecutionContext): Promise<TResult> | TResult;
 }

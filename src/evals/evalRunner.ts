@@ -153,47 +153,42 @@ export class EvalRunner {
       throw new Error("ChatModelClient required to run built-in agent.");
     }
 
-    const originalCwd = process.cwd();
     let toolCallsCount = 0;
 
-    try {
-      const agent = new Agent({
-        client: this.client,
-        cwd: workspaceDir,
-        headless: true,
-        autoConfirm: true,
-        maxIterations: task.limits?.maxIterations || this.defaultMaxIterations,
-        tokenThreshold: 8000
-      });
+    const agent = new Agent({
+      client: this.client,
+      cwd: workspaceDir,
+      headless: true,
+      autoConfirm: true,
+      maxIterations: task.limits?.maxIterations || this.defaultMaxIterations,
+      tokenThreshold: 8000
+    });
 
-      // Construct prompt with visible requirements
-      let fullPrompt = task.prompt;
-      if (task.requirements && task.requirements.length > 0) {
-        fullPrompt += "\n\nRequirements:\n" + task.requirements.map((r) => `- ${r}`).join("\n");
-      }
-
-      const output = await agent.run(fullPrompt, {
-        onToolCall: () => {
-          toolCallsCount++;
-        }
-      });
-
-      const changed = agent.getFilesChanged();
-
-      return {
-        output,
-        filesChanged: changed,
-        metrics: {
-          iterations: 1, // Agent executes run loop
-          toolCalls: toolCallsCount,
-          tokens: agent.getTotalTokens(),
-          durationMs: 0,
-          filesChanged: changed.length
-        }
-      };
-    } finally {
-      process.chdir(originalCwd);
+    // Construct prompt with visible requirements
+    let fullPrompt = task.prompt;
+    if (task.requirements && task.requirements.length > 0) {
+      fullPrompt += "\n\nRequirements:\n" + task.requirements.map((r) => `- ${r}`).join("\n");
     }
+
+    const output = await agent.run(fullPrompt, {
+      onToolCall: () => {
+        toolCallsCount++;
+      }
+    });
+
+    const changed = agent.getFilesChanged();
+
+    return {
+      output,
+      filesChanged: changed,
+      metrics: {
+        iterations: 1, // Agent executes run loop
+        toolCalls: toolCallsCount,
+        tokens: agent.getTotalTokens(),
+        durationMs: 0,
+        filesChanged: changed.length
+      }
+    };
   }
 
   /**

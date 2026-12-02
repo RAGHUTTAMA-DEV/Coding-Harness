@@ -1,6 +1,7 @@
 import { Glob } from "bun";
 import * as fs from "fs/promises";
-import { Tool } from "./types";
+import * as path from "path";
+import { Tool, ToolExecutionContext } from "./types";
 
 export const grepTool: Tool = {
   name: "grep",
@@ -20,7 +21,9 @@ export const grepTool: Tool = {
     required: ["pattern"]
   },
   isMutating: false,
-  async run(args: { pattern: string; glob?: string }): Promise<string> {
+  metadata: { effect: "read", concurrency: "parallel", idempotent: true },
+  async run(args: { pattern: string; glob?: string }, context?: ToolExecutionContext): Promise<string> {
+    const baseDir = context?.cwd || process.cwd();
     const maxMatches = 50;
 
     // 1. Try ripgrep first
@@ -59,7 +62,7 @@ export const grepTool: Tool = {
 
         argsArray.push(searchPattern);
 
-        const proc = Bun.spawn(["rg", ...argsArray]);
+        const proc = Bun.spawn(["rg", ...argsArray], { cwd: baseDir });
         const stdoutText = await new Response(proc.stdout).text();
         
         const matches: string[] = [];
@@ -111,7 +114,7 @@ export const grepTool: Tool = {
       }
 
       // Scan the workspace
-      for (const file of glob.scanSync({ cwd: process.cwd() })) {
+      for (const file of glob.scanSync({ cwd: baseDir })) {
         // Skip directories & binary folders & big folders
         const normalized = file.replace(/\\/g, "/");
         if (
@@ -128,8 +131,9 @@ export const grepTool: Tool = {
         }
 
         // Verify it is a file
+        const fullFilePath = path.resolve(baseDir, file);
         try {
-          const stats = await fs.stat(file);
+          const stats = await fs.stat(fullFilePath);
           if (stats.isFile()) {
             files.push(normalized);
           }
@@ -141,7 +145,7 @@ export const grepTool: Tool = {
       for (const file of files) {
         let content: string;
         try {
-          content = await fs.readFile(file, "utf-8");
+          content = await fs.readFile(path.resolve(baseDir, file), "utf-8");
         } catch (readErr) {
           // Skip unreadable files
           continue;

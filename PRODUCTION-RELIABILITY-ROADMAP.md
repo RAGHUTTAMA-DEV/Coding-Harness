@@ -480,13 +480,13 @@ A release should require:
 -   [x] Sub-agents inherit workspace, policy, budgets and cancellation.
 -   [x] Shell edits are reflected in changed-file tracking.
 -   [x] Binary and oversized file reads are safely bounded.
--   [ ] Multiple runs can execute concurrently without shared-state
+-   [x] Multiple runs can execute concurrently without shared-state
     leakage.
--   [ ] No workspace switching relies on `process.chdir()`.
--   [ ] Symlink/path traversal escapes are blocked.
--   [ ] Untrusted command execution uses an explicit sandbox profile.
--   [ ] DENY cannot be bypassed by headless or auto-confirm settings.
--   [ ] Process trees are terminated on cancellation.
+-   [x] No workspace switching relies on `process.chdir()`.
+-   [x] Symlink/path traversal escapes are blocked.
+-   [x] Untrusted command execution uses an explicit sandbox profile.
+-   [x] DENY cannot be bypassed by headless or auto-confirm settings.
+-   [x] Process trees are terminated on cancellation.
 -   [ ] Sessions recover safely after a crash.
 -   [ ] Tool execution and verification are traceable through structured
     events.

@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import * as path from "path";
-import { Tool } from "./types";
+import { Tool, ToolExecutionContext } from "./types";
 
 type LoaderType = "js" | "jsx" | "ts" | "tsx";
 
@@ -40,9 +40,11 @@ export const checkSyntaxTool: Tool = {
     required: ["path"]
   },
   isMutating: false,
-  async run(args: { path: string }): Promise<string> {
+  metadata: { effect: "read", concurrency: "parallel", idempotent: true },
+  async run(args: { path: string }, context?: ToolExecutionContext): Promise<string> {
     try {
-      const targetPath = path.resolve(args.path);
+      const baseDir = context?.cwd || process.cwd();
+      const targetPath = path.resolve(baseDir, args.path);
 
       try {
         const stats = await fs.stat(targetPath);

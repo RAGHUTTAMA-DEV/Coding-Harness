@@ -305,7 +305,6 @@ async function main() {
     if (task.cwd && fs.existsSync(task.cwd)) {
       targetCwd = path.resolve(task.cwd);
     }
-    process.chdir(targetCwd);
 
     const { agent } = await buildAgent(
       targetCwd,
@@ -421,8 +420,6 @@ Optional Options:
       process.exit(1);
     }
   }
-
-  process.chdir(resolvedCwd);
 
   const { agent } = await buildAgent(resolvedCwd, maxIterations);
 

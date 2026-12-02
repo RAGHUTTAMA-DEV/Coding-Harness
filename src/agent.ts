@@ -7,6 +7,7 @@ import { getToolByName, getToolDefinitions, setActiveClient, tools } from "./too
 import { PermissionGate } from "./permissions/permissionGate";
 import { ContextManager } from "./context/contextManager";
 import { PolicyEngine } from "./guardrails/policyEngine";
+import type { PermissionProfile } from "./guardrails/types";
 import { McpManager } from "./mcp/manager";
 import { Tool, ToolContext, SubAgentLifecycleEvent } from "./tools/types";
 import { SnapshotManager, SnapshotMetadata, CheckpointMetadata, CheckpointReason, RollbackResult } from "./snapshots";
@@ -34,6 +35,7 @@ import {
 } from "./runtime";
 import { SkillManager } from "./skills";
 import { WorkspaceTracker } from "./utils/workspaceTracker";
+import { scheduleToolExecutions, ScheduledToolItem } from "./runtime/toolScheduler";
 
 export interface AgentEvents {
   onTextChunk?: (text: string) => void;
@@ -85,6 +87,7 @@ export class Agent {
   private delegationDepth: number;
   private maxDelegationDepth: number;
   private allowedTools?: string[];
+  private permissionProfile: PermissionProfile;
   private workspaceTracker: WorkspaceTracker;
 
   constructor(options: {
@@ -118,6 +121,7 @@ export class Agent {
     delegationDepth?: number;
     maxDelegationDepth?: number;
     allowedTools?: string[];
+    permissionProfile?: PermissionProfile;
   }) {
     this.client = options.client;
     this.rl = options.rl;
@@ -127,6 +131,7 @@ export class Agent {
     this.delegationDepth = options.delegationDepth ?? 0;
     this.maxDelegationDepth = options.maxDelegationDepth ?? 2;
     this.allowedTools = options.allowedTools;
+    this.permissionProfile = options.permissionProfile || (this.isSubAgent ? "read-only" : "workspace-write");
     this.toolExecutionMode = options.toolExecutionMode || "parallel";
     this.headless = options.headless || false;
     this.autoConfirm = options.autoConfirm || false;
@@ -157,7 +162,6 @@ export class Agent {
 
     if (options.cwd) {
       this.cwd = path.resolve(options.cwd);
-      process.chdir(this.cwd);
     } else {
       this.cwd = process.cwd();
     }
@@ -165,7 +169,6 @@ export class Agent {
     this.skillManager = options.skillManager || new SkillManager(this.cwd);
     this.workspaceTracker = new WorkspaceTracker(this.cwd);
     this.snapshotManager = options.snapshotManager || new SnapshotManager(this.cwd);
-    setActiveSnapshotManager(this.snapshotManager);
 
     this.recoveryEngine =
       options.recoveryEngine ||
@@ -186,13 +189,11 @@ export class Agent {
       this.verifier = new Verifier({ workspaceDir: this.cwd });
     }
 
-    setActiveClient(this.client);
-    
     this.systemPrompt = options.systemPrompt || this.buildDefaultSystemPrompt();
 
     let projectMemory: string | null = null;
     try {
-      const agentMdPath = path.resolve(process.cwd(), "AGENT.md");
+      const agentMdPath = path.resolve(this.cwd, "AGENT.md");
       if (fs.existsSync(agentMdPath)) {
         projectMemory = fs.readFileSync(agentMdPath, "utf-8");
       }
@@ -210,7 +211,6 @@ export class Agent {
   setClient(client: ChatModelClient) {
     this.client = client;
     this.contextManager.setClient(client);
-    setActiveClient(client);
   }
 
   getToolExecutionMode(): "sequential" | "parallel" {
@@ -273,15 +273,14 @@ export class Agent {
   requestStop(reason: string = "Stop requested"): void {
     this.shouldStop = true;
     this.requestedStopReason = reason;
-    if (this.activeAbortController && !this.activeAbortController.signal.aborted) {
-      const err = new Error(reason);
-      err.name = "AbortError";
-      this.activeAbortController.abort(err);
-    }
   }
 
   abort(reason: string = "Aborted"): void {
-    this.requestStop(reason);
+    this.shouldStop = true;
+    this.requestedStopReason = reason;
+    if (this.activeAbortController && !this.activeAbortController.signal.aborted) {
+      this.activeAbortController.abort(createAbortError(reason));
+    }
   }
 
   getRequestedStopReason(): string | undefined {
@@ -487,14 +486,16 @@ Strict Guidelines:
     }));
   }
 
-  private buildToolContext(signal: AbortSignal, events: AgentEvents): ToolContext {
+  private buildToolContext(signal: AbortSignal, events: AgentEvents): ToolExecutionContext {
     return {
+      runId: this.agentId,
       cwd: this.cwd || process.cwd(),
       client: this.client,
       policyEngine: this.policyEngine,
       snapshotManager: this.snapshotManager,
       budgetManager: this.budgetManager,
       abortSignal: signal,
+      changedFiles: this.filesChanged,
       agentId: this.agentId,
       parentAgentId: this.parentAgentId,
       delegationDepth: this.delegationDepth,
@@ -550,7 +551,10 @@ Strict Guidelines:
         toolArgs,
         {
           workspaceDir: this.cwd || process.cwd(),
-          autoConfirm: this.autoConfirm
+          autoConfirm: this.autoConfirm,
+          headless: this.headless,
+          profile: this.permissionProfile,
+          allowedTools: this.allowedTools
         },
         this.rl
       );
@@ -912,10 +916,11 @@ Strict Guidelines:
             }
           }
         } else {
-          // Parallel logic
+          // Parallel/Scheduled logic
           // 1. Prepare and check permissions sequentially (to avoid interleaved prompts)
-          const preparedCalls = [];
-          for (const toolCall of toolCalls) {
+          const preparedCalls: ScheduledToolItem<ToolCall>[] = [];
+          for (let idx = 0; idx < toolCalls.length; idx++) {
+            const toolCall = toolCalls[idx];
             if (events.onToolCall) {
               events.onToolCall(toolCall);
             }
@@ -923,6 +928,7 @@ Strict Guidelines:
             const tool = getToolByName(toolCall.function.name);
             if (!tool) {
               preparedCalls.push({
+                index: idx,
                 toolCall,
                 errorResult: `Error: Tool '${toolCall.function.name}' not found in registry.`
               });
@@ -936,6 +942,7 @@ Strict Guidelines:
                 toolArgs = JSON.parse(toolArgs);
               } catch (err: any) {
                 preparedCalls.push({
+                  index: idx,
                   toolCall,
                   errorResult: `Error: Failed to parse tool arguments for '${tool.name}' as valid JSON. Raw arguments: ${toolCall.function.arguments}. Details: ${err.message}. Please retry with valid JSON arguments.`
                 });
@@ -949,6 +956,7 @@ Strict Guidelines:
 
             if (this.isSubAgent && tool.isMutating) {
               preparedCalls.push({
+                index: idx,
                 toolCall,
                 errorResult: `Error: Sub-agents are restricted from running mutating tools.`
               });
@@ -957,6 +965,7 @@ Strict Guidelines:
 
             if (this.allowedTools && !this.allowedTools.includes(tool.name)) {
               preparedCalls.push({
+                index: idx,
                 toolCall,
                 errorResult: `Error: Tool '${tool.name}' is not in this agent's allowed tool list.`
               });
@@ -968,6 +977,7 @@ Strict Guidelines:
 
             if (!approved) {
               preparedCalls.push({
+                index: idx,
                 toolCall,
                 errorResult: `Error: Permission denied by user for executing '${tool.name}'.`
               });
@@ -976,31 +986,29 @@ Strict Guidelines:
 
             // Approved and ready to run
             preparedCalls.push({
+              index: idx,
               toolCall,
               tool,
               toolArgs
             });
           }
 
-          this.stallDetector?.recordToolStart("parallel_tools");
-          // 2. Run approved tools in parallel
-          const results = await Promise.all(
-            preparedCalls.map(async (item) => {
-              if (item.errorResult !== undefined) {
-                return { toolCall: item.toolCall, result: item.errorResult };
-              }
-
-              const { toolCall, tool, toolArgs } = item;
-              let result = "";
+          this.stallDetector?.recordToolStart("scheduled_tools");
+          // 2. Execute via metadata-aware scheduler (parallel reads, serial writes/external)
+          const results = await scheduleToolExecutions(
+            preparedCalls,
+            async (item) => {
+              const { tool, toolArgs } = item;
+              if (!tool) return item.errorResult ?? "Error: Tool missing.";
               try {
-                result = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
-                this.recordToolFileChanges(tool, toolArgs, result, events);
+                const res = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
+                this.recordToolFileChanges(tool, toolArgs, res, events);
+                return res;
               } catch (err: any) {
-                result = `Error executing tool: ${err.message}`;
+                return `Error executing tool: ${err.message}`;
               }
-
-              return { toolCall, result };
-            })
+            },
+            { maxConcurrency: 4, signal: runController.signal }
           );
           this.stallDetector?.recordToolEnd();
 

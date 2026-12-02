@@ -116,5 +116,127 @@ describe("GeminiClient thought_signature handling", () => {
     expect(declaration.parameters.properties.owner.type).toBe("string");
     expect(declaration.parameters.properties.path.nullable).toBe(true);
   });
+
+  test("streams SSE chunks, sends API key via header, and assembles tool calls", async () => {
+    const client = new GeminiClient({ apiKey: "secret-key-123", model: "gemini-2.5-flash" });
+
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+
+    const encoder = new TextEncoder();
+    const sseStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              candidates: [{ content: { parts: [{ thought: true, text: "Thinking..." }] } }]
+            })}\n\n`
+          )
+        );
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "Hello " }] } }]
+            })}\n\n`
+          )
+        );
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      { text: "world" },
+                      { functionCall: { name: "read_file", args: { path: "a.ts" } } }
+                    ]
+                  }
+                }
+              ],
+              usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 }
+            })}\n\n`
+          )
+        );
+        controller.close();
+      }
+    });
+
+    global.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedHeaders = (init?.headers as Record<string, string>) || {};
+      return new Response(sseStream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" }
+      });
+    }) as any;
+
+    const chunks: string[] = [];
+    const result = await client.chatStream(
+      [{ role: "user", content: "hi" }],
+      [],
+      (chunk) => {
+        if (chunk.content) chunks.push(chunk.content);
+      }
+    );
+
+    expect(capturedUrl).toContain(":streamGenerateContent?alt=sse");
+    expect(capturedUrl).not.toContain("secret-key-123");
+    expect(capturedHeaders["x-goog-api-key"]).toBe("secret-key-123");
+    expect(chunks).toEqual(["Hello ", "world"]);
+    expect(result.content).toBe("Hello world");
+    expect(result.thinking).toBe("Thinking...");
+    expect(result.tool_calls?.length).toBe(1);
+    expect(result.tool_calls?.[0].function.name).toBe("read_file");
+    expect(result.usage?.total_tokens).toBe(15);
+  });
+
+  test("aborts promptly before response and during SSE streaming", async () => {
+    const client = new GeminiClient({ apiKey: "test-key" });
+
+    // 1. Pre-aborted signal
+    const preController = new AbortController();
+    preController.abort();
+    await expect(
+      client.chatStream([{ role: "user", content: "hi" }], [], () => {}, {
+        signal: preController.signal
+      })
+    ).rejects.toThrow();
+
+    // 2. Abort mid-stream
+    const midController = new AbortController();
+    const encoder = new TextEncoder();
+    const hangingStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "First chunk" }] } }]
+            })}\n\n`
+          )
+        );
+      }
+    });
+
+    global.fetch = (async (_url: any, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => {});
+      return new Response(hangingStream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" }
+      });
+    }) as any;
+
+    await expect(
+      client.chatStream(
+        [{ role: "user", content: "hi" }],
+        [],
+        (chunk) => {
+          if (chunk.content) {
+            midController.abort();
+          }
+        },
+        { signal: midController.signal }
+      )
+    ).rejects.toThrow();
+  });
 });
 

@@ -201,4 +201,58 @@ describe("Tool Tests", () => {
       await fs.unlink(todoPath).catch(() => {});
     }
   });
+
+  test("read_file handles empty, binary, minified, and Unicode files safely", async () => {
+    const emptyPath = path.resolve("./empty_test.txt");
+    const binPath = path.resolve("./binary_test.bin");
+    const minPath = path.resolve("./minified_test.js");
+    const uniPath = path.resolve("./unicode_test.txt");
+
+    try {
+      await fs.writeFile(emptyPath, "", "utf-8");
+      expect(await readTool.run({ path: emptyPath })).toContain("[File is empty]");
+
+      await fs.writeFile(binPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]));
+      expect(await readTool.run({ path: binPath })).toContain("Binary file detected");
+
+      const longLine = "a".repeat(5000);
+      await fs.writeFile(minPath, longLine, "utf-8");
+      const minRes = await readTool.run({ path: minPath });
+      expect(minRes).toContain("Line truncated: 5000 chars total");
+      expect(minRes).toContain("Truncation Metadata");
+
+      await fs.writeFile(uniPath, "Hello 🚀 世界", "utf-8");
+      expect(await readTool.run({ path: uniPath })).toContain("1: Hello 🚀 世界");
+    } finally {
+      await Promise.all([
+        fs.unlink(emptyPath).catch(() => {}),
+        fs.unlink(binPath).catch(() => {}),
+        fs.unlink(minPath).catch(() => {}),
+        fs.unlink(uniPath).catch(() => {})
+      ]);
+    }
+  });
+
+  test("check_syntax validates TypeScript, JSON, and explicitly reports unsupported extensions", async () => {
+    const tsPath = path.resolve("./syntax_test.ts");
+    const jsonPath = path.resolve("./syntax_test.json");
+    const pyPath = path.resolve("./syntax_test.py");
+
+    try {
+      await fs.writeFile(tsPath, "const x: number = 42; export { x };", "utf-8");
+      expect(await checkSyntaxTool.run({ path: tsPath })).toContain("Success");
+
+      await fs.writeFile(jsonPath, '{"bad": }', "utf-8");
+      expect(await checkSyntaxTool.run({ path: jsonPath })).toContain("Errors found");
+
+      await fs.writeFile(pyPath, "def foo(): pass", "utf-8");
+      expect(await checkSyntaxTool.run({ path: pyPath })).toContain("Unsupported syntax check");
+    } finally {
+      await Promise.all([
+        fs.unlink(tsPath).catch(() => {}),
+        fs.unlink(jsonPath).catch(() => {}),
+        fs.unlink(pyPath).catch(() => {})
+      ]);
+    }
+  });
 });

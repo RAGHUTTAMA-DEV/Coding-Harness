@@ -7,21 +7,35 @@ export interface ContextManagerOptions {
   systemPrompt: string;
   projectMemory?: string | null;
   tokenThreshold?: number;
+  safetyMargin?: number;
+}
+
+export interface CompactionRecord {
+  timestamp: string;
+  reason: "threshold_exceeded" | "microcompact_only";
+  tokensBefore: number;
+  tokensAfter: number;
+  messagesBefore: number;
+  messagesAfter: number;
 }
 
 export class ContextManager {
   private messages: Message[] = [];
   private systemPrompt: string;
   private projectMemory: string | null = null;
-  private tokenThreshold: number;
+  private explicitTokenThreshold?: number;
+  private safetyMargin: number;
   private client: ChatModelClient;
   private totalTokens: number = 0;
+  private hasFreshProviderUsage: boolean = false;
+  private compactionHistory: CompactionRecord[] = [];
 
   constructor(options: ContextManagerOptions) {
     this.client = options.client;
     this.systemPrompt = options.systemPrompt;
     this.projectMemory = options.projectMemory || null;
-    this.tokenThreshold = options.tokenThreshold || 8000;
+    this.explicitTokenThreshold = options.tokenThreshold;
+    this.safetyMargin = options.safetyMargin ?? 0.75;
   }
 
   /**
@@ -40,6 +54,7 @@ export class ContextManager {
    */
   addMessage(msg: Message) {
     this.messages.push(msg);
+    this.hasFreshProviderUsage = false;
   }
 
   /**
@@ -62,6 +77,7 @@ export class ContextManager {
   clearHistory() {
     this.messages = [];
     this.totalTokens = 0;
+    this.hasFreshProviderUsage = false;
   }
 
   /**
@@ -134,7 +150,26 @@ export class ContextManager {
   updateTokens(assistantMsg: Message) {
     if (assistantMsg.usage) {
       this.totalTokens = assistantMsg.usage.total_tokens;
+      this.hasFreshProviderUsage = true;
     }
+  }
+
+  /**
+   * Estimates payload tokens using a documented ~4 chars/token heuristic.
+   */
+  estimatePayloadTokens(): number {
+    const payload = this.getPayload();
+    return Math.ceil(JSON.stringify(payload).length / 4);
+  }
+
+  /**
+   * Prefers actual provider token usage when fresh; otherwise uses max(lastReported, estimate).
+   */
+  getEffectiveTokens(): number {
+    if (this.hasFreshProviderUsage && this.totalTokens > 0) {
+      return this.totalTokens;
+    }
+    return Math.max(this.totalTokens, this.estimatePayloadTokens());
   }
 
   getTotalTokens(): number {
@@ -142,28 +177,58 @@ export class ContextManager {
   }
 
   getTokenThreshold(): number {
-    return this.tokenThreshold;
+    if (this.explicitTokenThreshold !== undefined) {
+      return this.explicitTokenThreshold;
+    }
+    const modelWindow = this.client.getContextWindow?.();
+    if (modelWindow && modelWindow > 0) {
+      return Math.floor(modelWindow * this.safetyMargin);
+    }
+    return 24000;
+  }
+
+  getCompactionHistory(): CompactionRecord[] {
+    return [...this.compactionHistory];
   }
 
   /**
    * Triggers microcompaction and evaluates summarization compaction.
-   * If total tokens exceeds threshold, older turns are folded into a system summary.
+   * If effective tokens exceeds threshold, older turns are folded into a system summary.
    * Returns the summary text if summarization occurred, otherwise null.
    */
-  async compactIfNeeded(): Promise<string | null> {
+  async compactIfNeeded(options?: {
+    signal?: AbortSignal;
+    changedFiles?: string[];
+  }): Promise<string | null> {
+    const messagesBefore = this.messages.length;
     // 1. Always run microcompaction to clean up duplicate tool executions
     this.messages = microcompact(this.messages);
 
+    const effectiveTokens = this.getEffectiveTokens();
+    const threshold = this.getTokenThreshold();
+
     // 2. If token limit exceeded, trigger summarization compaction
-    if (this.totalTokens > this.tokenThreshold && this.messages.length >= 4) {
-      const result = await summarizeHistory(this.messages, this.client);
-      this.messages = result.messages;
+    if (effectiveTokens > threshold && this.messages.length >= 4) {
+      const result = await summarizeHistory(this.messages, this.client, options);
+      if (result.summary) {
+        this.messages = result.messages;
 
-      // Recalculate estimated tokens after compaction
-      const payload = this.getPayload();
-      this.totalTokens = Math.ceil(JSON.stringify(payload).length / 4);
+        // Recalculate estimated tokens after compaction
+        const tokensAfter = this.estimatePayloadTokens();
+        this.totalTokens = tokensAfter;
+        this.hasFreshProviderUsage = false;
 
-      return result.summary;
+        this.compactionHistory.push({
+          timestamp: new Date().toISOString(),
+          reason: "threshold_exceeded",
+          tokensBefore: effectiveTokens,
+          tokensAfter,
+          messagesBefore,
+          messagesAfter: this.messages.length
+        });
+
+        return result.summary;
+      }
     }
 
     return null;

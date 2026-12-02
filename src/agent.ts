@@ -2,12 +2,13 @@ import * as readline from "readline";
 import * as fs from "fs";
 import * as path from "path";
 import { ChatModelClient, Message, ToolCall } from "./client";
+import { createAbortError, isAbortError } from "./providers/streamHelpers";
 import { getToolByName, getToolDefinitions, setActiveClient, tools } from "./tools";
 import { PermissionGate } from "./permissions/permissionGate";
 import { ContextManager } from "./context/contextManager";
 import { PolicyEngine } from "./guardrails/policyEngine";
 import { McpManager } from "./mcp/manager";
-import { Tool } from "./tools/types";
+import { Tool, ToolContext, SubAgentLifecycleEvent } from "./tools/types";
 import { SnapshotManager, SnapshotMetadata, CheckpointMetadata, CheckpointReason, RollbackResult } from "./snapshots";
 import { setActiveSnapshotManager } from "./tools/checkpoint";
 import {
@@ -32,6 +33,7 @@ import {
   StallTimeouts
 } from "./runtime";
 import { SkillManager } from "./skills";
+import { WorkspaceTracker } from "./utils/workspaceTracker";
 
 export interface AgentEvents {
   onTextChunk?: (text: string) => void;
@@ -46,6 +48,7 @@ export interface AgentEvents {
   onVerificationCompleted?: (result: VerificationResult) => void;
   onVerificationFailed?: (result: VerificationResult) => void;
   onTaskAnalyzed?: (analysis: TaskAnalysis) => void;
+  onSubAgentEvent?: (event: SubAgentLifecycleEvent) => void;
 }
 
 export class Agent {
@@ -75,7 +78,14 @@ export class Agent {
   private stallDetector?: StallDetector;
   private shouldStop: boolean = false;
   private requestedStopReason?: string;
+  private activeAbortController?: AbortController;
   private skillManager: SkillManager;
+  private agentId: string;
+  private parentAgentId?: string;
+  private delegationDepth: number;
+  private maxDelegationDepth: number;
+  private allowedTools?: string[];
+  private workspaceTracker: WorkspaceTracker;
 
   constructor(options: {
     client: ChatModelClient;
@@ -103,10 +113,20 @@ export class Agent {
     budgetManager?: BudgetManager;
     stallDetector?: StallDetector;
     skillManager?: SkillManager;
+    agentId?: string;
+    parentAgentId?: string;
+    delegationDepth?: number;
+    maxDelegationDepth?: number;
+    allowedTools?: string[];
   }) {
     this.client = options.client;
     this.rl = options.rl;
     this.isSubAgent = options.isSubAgent || false;
+    this.agentId = options.agentId || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    this.parentAgentId = options.parentAgentId;
+    this.delegationDepth = options.delegationDepth ?? 0;
+    this.maxDelegationDepth = options.maxDelegationDepth ?? 2;
+    this.allowedTools = options.allowedTools;
     this.toolExecutionMode = options.toolExecutionMode || "parallel";
     this.headless = options.headless || false;
     this.autoConfirm = options.autoConfirm || false;
@@ -143,6 +163,7 @@ export class Agent {
     }
 
     this.skillManager = options.skillManager || new SkillManager(this.cwd);
+    this.workspaceTracker = new WorkspaceTracker(this.cwd);
     this.snapshotManager = options.snapshotManager || new SnapshotManager(this.cwd);
     setActiveSnapshotManager(this.snapshotManager);
 
@@ -252,6 +273,15 @@ export class Agent {
   requestStop(reason: string = "Stop requested"): void {
     this.shouldStop = true;
     this.requestedStopReason = reason;
+    if (this.activeAbortController && !this.activeAbortController.signal.aborted) {
+      const err = new Error(reason);
+      err.name = "AbortError";
+      this.activeAbortController.abort(err);
+    }
+  }
+
+  abort(reason: string = "Aborted"): void {
+    this.requestStop(reason);
   }
 
   getRequestedStopReason(): string | undefined {
@@ -441,13 +471,76 @@ Strict Guidelines:
   private getAvailableToolDefinitions(): any[] {
     let filteredTools = tools;
     if (this.isSubAgent) {
-      filteredTools = tools.filter(t => !t.isMutating);
+      filteredTools = filteredTools.filter(t => !t.isMutating);
+    }
+    if (this.allowedTools) {
+      const allowedSet = new Set(this.allowedTools);
+      filteredTools = filteredTools.filter(t => allowedSet.has(t.name));
+    }
+    if (this.delegationDepth >= this.maxDelegationDepth) {
+      filteredTools = filteredTools.filter(t => t.name !== "dispatch_subagent");
     }
     return filteredTools.map(t => ({
       name: t.name,
       description: t.description,
       input_schema: t.input_schema
     }));
+  }
+
+  private buildToolContext(signal: AbortSignal, events: AgentEvents): ToolContext {
+    return {
+      cwd: this.cwd || process.cwd(),
+      client: this.client,
+      policyEngine: this.policyEngine,
+      snapshotManager: this.snapshotManager,
+      budgetManager: this.budgetManager,
+      abortSignal: signal,
+      agentId: this.agentId,
+      parentAgentId: this.parentAgentId,
+      delegationDepth: this.delegationDepth,
+      maxDelegationDepth: this.maxDelegationDepth,
+      maxIterations: this.maxIterations,
+      autoConfirm: this.autoConfirm,
+      headless: this.headless,
+      allowedTools: this.allowedTools,
+      onSubAgentEvent: events.onSubAgentEvent
+    };
+  }
+
+  private recordToolFileChanges(
+    tool: Tool,
+    toolArgs: any,
+    result: string,
+    events: AgentEvents
+  ): void {
+    const baseDir = this.cwd || process.cwd();
+    const touchedAbsPaths = new Set<string>();
+
+    if (
+      (tool.name === "write_file" || tool.name === "edit_file") &&
+      toolArgs?.path &&
+      !result.startsWith("Error:")
+    ) {
+      const resolvedPath = path.resolve(baseDir, toolArgs.path);
+      const relPath = path.relative(baseDir, resolvedPath).replace(/\\/g, "/");
+      this.filesChanged.add(relPath);
+      touchedAbsPaths.add(resolvedPath);
+    }
+
+    if (tool.isMutating) {
+      const delta = this.workspaceTracker.detectChangesSinceLastCheck();
+      for (const relPath of delta.allChanged) {
+        this.filesChanged.add(relPath);
+        touchedAbsPaths.add(path.resolve(baseDir, relPath));
+      }
+    }
+
+    for (const absPath of touchedAbsPaths) {
+      const invalidatedCount = this.contextManager.invalidateStaleReads(absPath);
+      if (invalidatedCount > 0 && events.onStaleReadInvalidated) {
+        events.onStaleReadInvalidated(absPath);
+      }
+    }
   }
 
   private async checkToolPermission(tool: Tool, toolArgs: any): Promise<boolean> {
@@ -476,14 +569,43 @@ Strict Guidelines:
   /**
    * Run a single turn of the agent loop
    */
-  async run(userInput: string, events: AgentEvents = {}): Promise<string> {
+  async run(
+    userInput: string,
+    events: AgentEvents = {},
+    runOptions?: { signal?: AbortSignal }
+  ): Promise<string> {
     this.isRunning = true;
     this.filesChanged.clear();
+    const runController = new AbortController();
+    this.activeAbortController = runController;
+
+    const onExternalAbort = () => {
+      if (!runController.signal.aborted) {
+        const reasonMsg =
+          runOptions?.signal?.reason instanceof Error
+            ? runOptions.signal.reason.message
+            : typeof runOptions?.signal?.reason === "string"
+            ? runOptions.signal.reason
+            : "Run aborted by caller";
+        runController.abort(createAbortError(reasonMsg));
+      }
+      this.shouldStop = true;
+    };
+
+    if (runOptions?.signal) {
+      if (runOptions.signal.aborted) {
+        onExternalAbort();
+      } else {
+        runOptions.signal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
     this.recoveryEngine.setEventCallbacks({
       onRecoveryStarted: events.onRecoveryStarted,
       onRecoveryCompleted: events.onRecoveryCompleted
     });
     try {
+      this.workspaceTracker.captureBaseline();
       if (this.autoSnapshot) {
         try {
           await this.createSnapshot(`Task start: ${userInput.slice(0, 80)}`);
@@ -572,6 +694,15 @@ Strict Guidelines:
             }
           }
         }
+        // Compact context inside the loop before building the next model payload
+        const preTurnSummary = await this.contextManager.compactIfNeeded({
+          signal: runController.signal,
+          changedFiles: this.getFilesChanged()
+        });
+        if (preTurnSummary && events.onCompaction) {
+          events.onCompaction(preTurnSummary);
+        }
+
         const payload = this.contextManager.getPayload();
 
         this.stallDetector?.recordModelRequest();
@@ -592,10 +723,14 @@ Strict Guidelines:
                 if (chunk.thinking && events.onThinkingChunk) {
                   events.onThinkingChunk(chunk.thinking);
                 }
-              }
+              },
+              { signal: runController.signal }
             );
             break;
           } catch (err: any) {
+            if (runController.signal.aborted || isAbortError(err)) {
+              throw err;
+            }
             attempt++;
             if (attempt >= maxRetries) {
               throw err;
@@ -723,6 +858,8 @@ Strict Guidelines:
               if (!parsingFailed) {
                 if (this.isSubAgent && tool.isMutating) {
                   result = `Error: Sub-agents are restricted from running mutating tools.`;
+                } else if (this.allowedTools && !this.allowedTools.includes(tool.name)) {
+                  result = `Error: Tool '${tool.name}' is not in this agent's allowed tool list.`;
                 } else {
                   // Check permissions (via PolicyEngine guardrails if provided, otherwise PermissionGate)
                   const approved = await this.checkToolPermission(tool, toolArgs);
@@ -731,23 +868,8 @@ Strict Guidelines:
                     result = `Error: Permission denied by user for executing '${tool.name}'.`;
                   } else {
                     try {
-                      result = await tool.run(toolArgs);
-                      if (
-                        (tool.name === "write_file" || tool.name === "edit_file") &&
-                        toolArgs.path &&
-                        !result.startsWith("Error:")
-                      ) {
-                        const resolvedPath = path.resolve(toolArgs.path);
-                        const relPath = this.cwd ? path.relative(this.cwd, resolvedPath) : path.relative(process.cwd(), resolvedPath);
-                        this.filesChanged.add(relPath.replace(/\\/g, "/"));
-
-                        const invalidatedCount = this.contextManager.invalidateStaleReads(
-                          toolArgs.path
-                        );
-                        if (invalidatedCount > 0 && events.onStaleReadInvalidated) {
-                          events.onStaleReadInvalidated(toolArgs.path);
-                        }
-                      }
+                      result = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
+                      this.recordToolFileChanges(tool, toolArgs, result, events);
                     } catch (err: any) {
                       result = `Error executing tool: ${err.message}`;
                     }
@@ -833,6 +955,14 @@ Strict Guidelines:
               continue;
             }
 
+            if (this.allowedTools && !this.allowedTools.includes(tool.name)) {
+              preparedCalls.push({
+                toolCall,
+                errorResult: `Error: Tool '${tool.name}' is not in this agent's allowed tool list.`
+              });
+              continue;
+            }
+
             // Check permissions sequentially (via PolicyEngine guardrails if provided, otherwise PermissionGate)
             const approved = await this.checkToolPermission(tool, toolArgs);
 
@@ -863,23 +993,8 @@ Strict Guidelines:
               const { toolCall, tool, toolArgs } = item;
               let result = "";
               try {
-                result = await tool.run(toolArgs);
-                if (
-                  (tool.name === "write_file" || tool.name === "edit_file") &&
-                  toolArgs.path &&
-                  !result.startsWith("Error:")
-                ) {
-                  const resolvedPath = path.resolve(toolArgs.path);
-                  const relPath = this.cwd ? path.relative(this.cwd, resolvedPath) : path.relative(process.cwd(), resolvedPath);
-                  this.filesChanged.add(relPath.replace(/\\/g, "/"));
-
-                  const invalidatedCount = this.contextManager.invalidateStaleReads(
-                    toolArgs.path
-                  );
-                  if (invalidatedCount > 0 && events.onStaleReadInvalidated) {
-                    events.onStaleReadInvalidated(toolArgs.path);
-                  }
-                }
+                result = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
+                this.recordToolFileChanges(tool, toolArgs, result, events);
               } catch (err: any) {
                 result = `Error executing tool: ${err.message}`;
               }
@@ -938,6 +1053,10 @@ Strict Guidelines:
 
       return finalAssistantText;
     } finally {
+      if (runOptions?.signal) {
+        runOptions.signal.removeEventListener("abort", onExternalAbort);
+      }
+      this.activeAbortController = undefined;
       this.isRunning = false;
     }
   }

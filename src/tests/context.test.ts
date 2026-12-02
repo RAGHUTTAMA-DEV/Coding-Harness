@@ -224,4 +224,60 @@ describe("Context Management Tests", () => {
       }
     }
   });
+
+  test("ContextManager derives model-aware threshold from client.getContextWindow()", () => {
+    const client = new MockOllamaClient() as any;
+    client.getContextWindow = () => 10000;
+    const manager = new ContextManager({
+      client,
+      systemPrompt: "System",
+      safetyMargin: 0.7
+    });
+    expect(manager.getTokenThreshold()).toBe(7000);
+  });
+
+  test("Agent triggers compaction inside the loop before subsequent model turns", async () => {
+    const { Agent } = await import("../agent");
+    let turn = 0;
+    let compactionEvents = 0;
+
+    const mockClient: ChatModelClient = {
+      getContextWindow: () => 200,
+      async chatStream(messages, tools) {
+        if (tools.length === 0) {
+          // Summarization call
+          return { role: "assistant", content: "Compact summary of earlier tool calls." };
+        }
+        turn++;
+        if (turn <= 2) {
+          return {
+            role: "assistant",
+            content: `Step ${turn}`,
+            tool_calls: [{ id: `tc_${turn}`, function: { name: "glob", arguments: { pattern: "*.json" } } }],
+            usage: { prompt_tokens: 180, completion_tokens: 20, total_tokens: 200 }
+          };
+        }
+        return {
+          role: "assistant",
+          content: "All done.",
+          usage: { prompt_tokens: 80, completion_tokens: 10, total_tokens: 90 }
+        };
+      }
+    };
+
+    const agent = new Agent({
+      client: mockClient,
+      tokenThreshold: 120,
+      enableVerification: false
+    });
+
+    const result = await agent.run("Check package files", {
+      onCompaction: () => {
+        compactionEvents++;
+      }
+    });
+
+    expect(result).toBe("All done.");
+    expect(compactionEvents).toBeGreaterThanOrEqual(1);
+  });
 });

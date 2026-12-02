@@ -80,7 +80,8 @@ export function microcompact(messages: Message[]): Message[] {
  */
 export async function summarizeHistory(
   messages: Message[],
-  client: ChatModelClient
+  client: ChatModelClient,
+  options?: { signal?: AbortSignal; changedFiles?: string[] }
 ): Promise<{ messages: Message[]; summary: string }> {
   if (messages.length < 4) {
     return { messages, summary: "" };
@@ -121,9 +122,9 @@ export async function summarizeHistory(
     }
   }
 
-  // Bounded check to avoid extreme splits
+  // Never force a split that would break a tool-call/result sequence
   if (halfIndex <= 0 || halfIndex >= messages.length) {
-    halfIndex = originalHalfIndex;
+    return { messages, summary: "" };
   }
 
   const toSummarize = messages.slice(0, halfIndex);
@@ -156,23 +157,29 @@ export async function summarizeHistory(
     }
   }
 
-  const summaryPrompt = `You are a technical assistant. Summarize the following part of the conversation history.
-Focus on key decisions made, code files modified, tests run, command results, and the current state of the implementation.
-Be highly concise, structured, and technical. Avoid any conversational greeting, preamble, or filler.
+  const changedFilesNote =
+    options?.changedFiles && options.changedFiles.length > 0
+      ? `\nFiles modified so far: ${options.changedFiles.join(", ")}\n`
+      : "";
 
+  const summaryPrompt = `You are a technical assistant. Summarize the following part of the conversation history.
+Focus on key decisions made, task requirements, code files modified, tests run, command results, and the current state of the implementation.
+Be highly concise, structured, and technical. Avoid any conversational greeting, preamble, or filler.
+${changedFilesNote}
 Conversation part to summarize:
 ---
 ${chatLog}
 ---
 Provide the technical summary now:`;
 
-  // Request Ollama client to generate summary (non-streaming, gather final output)
+  // Request client to generate summary
   const summaryMsg = await client.chatStream(
     [
       { role: "user", content: summaryPrompt }
     ],
     [], // No tools
-    () => {} // No-op callback
+    () => {}, // No-op callback
+    options?.signal ? { signal: options.signal } : undefined
   );
 
   const summaryText = summaryMsg.content.trim();

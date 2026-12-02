@@ -35,10 +35,17 @@ export interface ToolDefinition {
   cache_control?: { type: "ephemeral" };
 }
 
+export interface ChatRequestOptions {
+  signal?: AbortSignal;
+}
+
 export interface ChatModelClient {
   chatStream(
     messages: Message[],
     tools: ToolDefinition[],
-    onChunk: (chunk: { content: string; thinking: string; toolCalls: ToolCall[] }) => void
+    onChunk: (chunk: { content: string; thinking: string; toolCalls: ToolCall[] }) => void,
+    options?: ChatRequestOptions
   ): Promise<Message>;
+  getContextWindow?(): number;
+  getModelName?(): string;
 }

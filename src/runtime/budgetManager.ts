@@ -59,6 +59,35 @@ export class BudgetManager {
     };
   }
 
+  /**
+   * Creates a child BudgetManager bounded by this manager's remaining budget
+   * and optional per-dimension caps (never exceeding parent's remaining allowance).
+   */
+  public createChildBudgetManager(caps: Partial<ExecutionBudgets> = {}): BudgetManager {
+    const current = this.getConsumption();
+    const clamp = (parentMax: number | undefined, used: number, cap: number | undefined): number | undefined => {
+      const remaining = parentMax !== undefined ? Math.max(0, parentMax - used) : undefined;
+      if (remaining !== undefined && cap !== undefined) {
+        return Math.min(remaining, cap);
+      }
+      return remaining ?? cap;
+    };
+
+    return new BudgetManager({
+      budgets: {
+        maxIterations: clamp(this.budgets.maxIterations, current.iterations, caps.maxIterations),
+        maxToolCalls: clamp(this.budgets.maxToolCalls, current.toolCalls, caps.maxToolCalls),
+        maxExecutionTimeSeconds: clamp(
+          this.budgets.maxExecutionTimeSeconds,
+          current.executionTimeSeconds,
+          caps.maxExecutionTimeSeconds
+        ),
+        maxTokens: clamp(this.budgets.maxTokens, current.tokens, caps.maxTokens),
+        maxFilesChanged: clamp(this.budgets.maxFilesChanged, current.filesChanged, caps.maxFilesChanged)
+      }
+    });
+  }
+
   private updateElapsedTime(): void {
     const currentRunMs = Date.now() - this.startTimeMs;
     const totalMs = this.accumulatedTimeMs + currentRunMs;

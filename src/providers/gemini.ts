@@ -1,4 +1,5 @@
-import { ChatModelClient, Message, ToolCall, ToolDefinition } from "./types";
+import { ChatModelClient, ChatRequestOptions, Message, ToolCall, ToolDefinition } from "./types";
+import { createAbortError, createLinkedAbortController, ProviderTimeouts } from "./streamHelpers";
 
 type GeminiPart = {
   text?: string;
@@ -12,11 +13,35 @@ export class GeminiClient implements ChatModelClient {
   private apiKey: string;
   private model: string;
   private baseUrl: string;
+  private timeouts: ProviderTimeouts;
 
-  constructor(options: { apiKey?: string; model?: string; baseUrl?: string } = {}) {
+  constructor(
+    options: {
+      apiKey?: string;
+      model?: string;
+      baseUrl?: string;
+      timeouts?: ProviderTimeouts;
+    } = {}
+  ) {
     this.apiKey = options.apiKey || process.env.GEMINI_API_KEY || "";
     this.model = options.model || "gemini-3.1-flash-lite";
     this.baseUrl = options.baseUrl || "https://generativelanguage.googleapis.com/v1beta/models";
+    this.timeouts = {
+      connectTimeoutMs: options.timeouts?.connectTimeoutMs ?? 30_000,
+      firstTokenTimeoutMs: options.timeouts?.firstTokenTimeoutMs ?? 60_000,
+      requestTimeoutMs: options.timeouts?.requestTimeoutMs ?? 300_000
+    };
+  }
+
+  getModelName(): string {
+    return this.model;
+  }
+
+  getContextWindow(): number {
+    if (this.model.includes("1.5") || this.model.includes("2.5") || this.model.includes("3.")) {
+      return 1_000_000;
+    }
+    return 128_000;
   }
 
   private sanitizeSchema(schema: any): any {
@@ -191,10 +216,19 @@ export class GeminiClient implements ChatModelClient {
   async chatStream(
     messages: Message[],
     tools: ToolDefinition[],
-    onChunk: (chunk: { content: string; thinking: string; toolCalls: ToolCall[] }) => void
+    onChunk: (chunk: { content: string; thinking: string; toolCalls: ToolCall[] }) => void,
+    options?: ChatRequestOptions
   ): Promise<Message> {
     if (!this.apiKey) {
       throw new Error("Gemini API key is missing. Set GEMINI_API_KEY or pass apiKey to GeminiClient.");
+    }
+
+    const linked = createLinkedAbortController(options?.signal, this.timeouts);
+    if (linked.signal.aborted) {
+      linked.cleanup();
+      throw linked.signal.reason instanceof Error
+        ? linked.signal.reason
+        : createAbortError("Gemini request aborted before start.");
     }
 
     const { systemInstruction, contents } = this.formatMessages(messages);
@@ -207,81 +241,180 @@ export class GeminiClient implements ChatModelClient {
       requestBody.systemInstruction = systemInstruction;
     }
 
-    const response = await fetch(`${this.baseUrl}/${this.model}:generateContent?key=${this.apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(requestBody)
-    });
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Gemini request failed (${response.status}): ${errText}`);
-    }
+    try {
+      const response = await fetch(`${this.baseUrl}/${this.model}:streamGenerateContent?alt=sse`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey
+        },
+        body: JSON.stringify(requestBody),
+        signal: linked.signal
+      });
 
-    const data: any = await response.json();
-    const candidate = data.candidates?.[0];
-    const parts: GeminiPart[] = candidate?.content?.parts || [];
+      linked.markConnected();
 
-    let content = "";
-    let thoughtSignature = "";
-    const toolCalls: ToolCall[] = [];
-    const rawParts = parts.map(part => ({ ...part }));
-
-    for (const part of parts) {
-      if (part.text) {
-        content += part.text;
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Gemini request failed (${response.status}): ${errText}`);
       }
 
-      if (part.thought_signature) {
-        thoughtSignature = part.thought_signature;
-      }
+      let content = "";
+      let thinking = "";
+      let thoughtSignature = "";
+      const toolCalls: ToolCall[] = [];
+      const rawParts: GeminiPart[] = [];
+      let usageMetadata: any;
 
-      if (part.functionCall) {
-        const call = part.functionCall;
-        toolCalls.push({
-          id: `call_${Math.random().toString(36).substring(2, 10)}`,
-          thought_signature: part.thought_signature,
-          function: {
-            name: call.name,
-            arguments: call.args ?? {}
+      const processCandidateData = (data: any) => {
+        const candidate = data?.candidates?.[0];
+        const parts: GeminiPart[] = candidate?.content?.parts || [];
+        if (data?.usageMetadata) {
+          usageMetadata = data.usageMetadata;
+        }
+
+        let chunkText = "";
+        let chunkThinking = "";
+        const chunkToolCalls: ToolCall[] = [];
+
+        for (const part of parts) {
+          rawParts.push({ ...part });
+
+          if (part.thought && part.text) {
+            thinking += part.text;
+            chunkThinking += part.text;
+          } else if (part.text) {
+            content += part.text;
+            chunkText += part.text;
           }
-        });
-      }
-    }
 
-    onChunk({
-      content,
-      thinking: "",
-      toolCalls
-    });
+          if (part.thought_signature) {
+            thoughtSignature = part.thought_signature;
+          }
 
-    const finalMsg: Message = {
-      role: "assistant",
-      content,
-      thinking: ""
-    };
+          if (part.functionCall) {
+            const call = part.functionCall;
+            const tc: ToolCall = {
+              id: `call_${Math.random().toString(36).substring(2, 10)}`,
+              thought_signature: part.thought_signature,
+              function: {
+                name: call.name,
+                arguments: call.args ?? {}
+              }
+            };
+            toolCalls.push(tc);
+            chunkToolCalls.push(tc);
+          }
+        }
 
-    if (rawParts.length > 0) {
-      finalMsg.raw_parts = rawParts;
-    }
-
-    if (thoughtSignature) {
-      finalMsg.thought_signature = thoughtSignature;
-    }
-
-    if (toolCalls.length > 0) {
-      finalMsg.tool_calls = toolCalls;
-    }
-
-    const usage = data.usageMetadata;
-    if (usage) {
-      finalMsg.usage = {
-        prompt_tokens: usage.promptTokenCount || 0,
-        completion_tokens: usage.candidatesTokenCount || 0,
-        total_tokens: usage.totalTokenCount || ((usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0))
+        if (chunkText || chunkThinking || chunkToolCalls.length > 0) {
+          linked.markTokenReceived();
+          onChunk({
+            content: chunkText,
+            thinking: chunkThinking,
+            toolCalls: chunkToolCalls
+          });
+        }
       };
-    }
 
-    return finalMsg;
+      const contentType = response.headers.get("content-type") || "";
+      if (response.body && contentType.includes("text/event-stream")) {
+        reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          if (linked.signal.aborted) {
+            await reader.cancel().catch(() => {});
+            throw linked.signal.reason instanceof Error
+              ? linked.signal.reason
+              : createAbortError("Gemini stream aborted.");
+          }
+
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith("data:")) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr || jsonStr === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(jsonStr);
+              processCandidateData(parsed);
+            } catch {
+              // Ignore malformed SSE JSON chunk and continue stream
+            }
+          }
+        }
+
+        if (buffer.trim().startsWith("data:")) {
+          const jsonStr = buffer.trim().slice(5).trim();
+          if (jsonStr && jsonStr !== "[DONE]") {
+            try {
+              processCandidateData(JSON.parse(jsonStr));
+            } catch {
+              // Ignore trailing partial chunk
+            }
+          }
+        }
+      } else {
+        // Fallback for non-SSE JSON responses (e.g. mocks or single-shot proxies)
+        const data: any = await response.json();
+        if (Array.isArray(data)) {
+          for (const item of data) processCandidateData(item);
+        } else {
+          processCandidateData(data);
+        }
+      }
+
+      const finalMsg: Message = {
+        role: "assistant",
+        content,
+        thinking
+      };
+
+      if (rawParts.length > 0) {
+        finalMsg.raw_parts = rawParts;
+      }
+
+      if (thoughtSignature) {
+        finalMsg.thought_signature = thoughtSignature;
+      }
+
+      if (toolCalls.length > 0) {
+        finalMsg.tool_calls = toolCalls;
+      }
+
+      if (usageMetadata) {
+        finalMsg.usage = {
+          prompt_tokens: usageMetadata.promptTokenCount || 0,
+          completion_tokens: usageMetadata.candidatesTokenCount || 0,
+          total_tokens:
+            usageMetadata.totalTokenCount ||
+            ((usageMetadata.promptTokenCount || 0) + (usageMetadata.candidatesTokenCount || 0))
+        };
+      }
+
+      return finalMsg;
+    } catch (err: any) {
+      if (reader) {
+        await reader.cancel().catch(() => {});
+      }
+      if (linked.signal.aborted) {
+        throw linked.signal.reason instanceof Error
+          ? linked.signal.reason
+          : createAbortError(err?.message || "Gemini request aborted.");
+      }
+      throw err;
+    } finally {
+      linked.cleanup();
+    }
   }
 }

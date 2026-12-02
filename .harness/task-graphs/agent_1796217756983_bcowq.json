@@ -1,0 +1,88 @@
+{
+  "graphId": "agent_1796217756983_bcowq",
+  "runId": "agent_1796217756983_bcowq",
+  "goal": "Audit Phase 3",
+  "createdAt": "2026-12-02T13:23:08.925Z",
+  "updatedAt": "2026-12-02T13:24:47.064Z",
+  "nodes": [
+    {
+      "id": "explore",
+      "title": "Explore Phase 3 Codebase",
+      "description": "Explore the codebase for Phase 3 components.",
+      "acceptanceCriteria": [
+        "Find files related to Phase 3 implementation"
+      ],
+      "dependencies": [],
+      "role": "explorer",
+      "status": "completed",
+      "retryCount": 0,
+      "maxRetries": 1,
+      "createdAt": "2026-12-02T13:23:08.925Z",
+      "updatedAt": "2026-12-02T13:23:10.295Z",
+      "output": "Exploration complete. Phase 3 components identified."
+    },
+    {
+      "id": "review",
+      "title": "Review Phase 3 Architecture",
+      "description": "Review the explored Phase 3 codebase.",
+      "acceptanceCriteria": [
+        "Review the architecture of Phase 3 components"
+      ],
+      "dependencies": [
+        "explore"
+      ],
+      "role": "reviewer",
+      "status": "completed",
+      "retryCount": 0,
+      "maxRetries": 1,
+      "createdAt": "2026-12-02T13:23:08.925Z",
+      "updatedAt": "2026-12-02T13:24:47.064Z",
+      "output": "Review complete. Architecture validated."
+    },
+    {
+      "id": "test",
+      "title": "Test Phase 3 Implementation",
+      "description": "Run tests for Phase 3 functionality.",
+      "acceptanceCriteria": [
+        "Ensure all Phase 3 tests pass"
+      ],
+      "dependencies": [
+        "review"
+      ],
+      "role": "tester",
+      "status": "queued",
+      "retryCount": 0,
+      "maxRetries": 1,
+      "createdAt": "2026-12-02T13:23:08.925Z",
+      "updatedAt": "2026-12-02T13:23:08.925Z"
+    },
+    {
+      "id": "summary",
+      "title": "Generate Audit Summary",
+      "description": "Summarize the results of the Phase 3 audit.",
+      "acceptanceCriteria": [
+        "Compile all findings into a final report"
+      ],
+      "dependencies": [
+        "test"
+      ],
+      "role": "planner",
+      "status": "queued",
+      "retryCount": 0,
+      "maxRetries": 1,
+      "createdAt": "2026-12-02T13:23:11.033Z",
+      "updatedAt": "2026-12-02T13:23:11.033Z"
+    }
+  ],
+  "replanHistory": [
+    {
+      "timestamp": "2026-12-02T13:23:11.033Z",
+      "reason": "Adding a final summary node to the Audit Phase 3 task graph.",
+      "addedIds": [
+        "summary"
+      ],
+      "updatedIds": [],
+      "cancelledIds": []
+    }
+  ]
+}

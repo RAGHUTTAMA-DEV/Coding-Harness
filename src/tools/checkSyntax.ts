@@ -1,88 +1,46 @@
+import { exec } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { Tool, ToolExecutionContext } from "./types";
-
-type LoaderType = "js" | "jsx" | "ts" | "tsx";
-
-function getLoaderForExtension(ext: string): LoaderType | "json" | null {
-  switch (ext.toLowerCase()) {
-    case ".js":
-    case ".mjs":
-    case ".cjs":
-      return "js";
-    case ".jsx":
-      return "jsx";
-    case ".ts":
-    case ".mts":
-    case ".cts":
-      return "ts";
-    case ".tsx":
-      return "tsx";
-    case ".json":
-      return "json";
-    default:
-      return null;
-  }
-}
+import { Tool } from "./types";
 
 export const checkSyntaxTool: Tool = {
   name: "check_syntax",
-  description:
-    "Check a source file for syntax errors using an in-process parser (JS/TS/JSX/TSX/JSON). Note: this validates syntax only; use typecheck/build commands for full project type checking.",
+  description: "Check a JavaScript or TypeScript file for syntax and compilation errors. Returns success or details of any syntax/compilation errors found.",
   input_schema: {
     type: "object",
     properties: {
       path: {
         type: "string",
-        description: "The absolute or relative path to the file to check."
+        description: "The absolute or relative path to the JS/TS file to check."
       }
     },
     required: ["path"]
   },
   isMutating: false,
-  metadata: { effect: "read", concurrency: "parallel", idempotent: true },
-  async run(args: { path: string }, context?: ToolExecutionContext): Promise<string> {
+  async run(args: { path: string }): Promise<string> {
     try {
-      const baseDir = context?.cwd || process.cwd();
-      const targetPath = path.resolve(baseDir, args.path);
+      const targetPath = path.resolve(args.path);
 
+      // Check if file exists
       try {
         const stats = await fs.stat(targetPath);
         if (!stats.isFile()) {
           return `Error: Path '${args.path}' is not a file.`;
         }
-      } catch {
+      } catch (err) {
         return `Error: File not found at '${args.path}'.`;
       }
 
-      const ext = path.extname(targetPath);
-      const loader = getLoaderForExtension(ext);
-      if (!loader) {
-        return `Unsupported syntax check: no syntax validator is configured for '${ext || "unknown"}' files (${args.path}). Use a language-specific linter or compiler via run_command.`;
-      }
-
-      const content = await fs.readFile(targetPath, "utf-8");
-
-      if (loader === "json") {
-        try {
-          JSON.parse(content);
-          return `Success: No syntax errors found in '${args.path}'.`;
-        } catch (err: any) {
-          return `Syntax/Compilation Errors found in '${args.path}':\n${err.message}`;
-        }
-      }
-
-      try {
-        const transpiler = new Bun.Transpiler({ loader });
-        transpiler.transformSync(content);
-        return `Success: No syntax or compilation errors found in '${args.path}'.`;
-      } catch (err: any) {
-        const lineInfo =
-          err?.position?.line !== undefined
-            ? ` (line ${err.position.line}${err.position.column !== undefined ? `:${err.position.column}` : ""})`
-            : "";
-        return `Syntax/Compilation Errors found in '${args.path}'${lineInfo}:\n${err?.message || String(err)}`;
-      }
+      return new Promise((resolve) => {
+        exec(`bun build "${targetPath}"`, (error, stdout, stderr) => {
+          if (error) {
+            // Syntax error! Return the error output (stdout + stderr)
+            resolve(`Syntax/Compilation Errors found in '${args.path}':\n${stderr || stdout || error.message}`);
+          } else {
+            resolve(`Success: No syntax or compilation errors found in '${args.path}'.`);
+          }
+        });
+      });
     } catch (error: any) {
       return `Error checking syntax: ${error.message}`;
     }

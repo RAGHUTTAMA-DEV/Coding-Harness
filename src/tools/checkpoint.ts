@@ -1,4 +1,4 @@
-import { Tool, ToolExecutionContext } from "./types";
+import { Tool } from "./types";
 import { SnapshotManager } from "../snapshots/snapshotManager";
 import { CheckpointReason } from "../snapshots/types";
 
@@ -41,10 +41,9 @@ export const checkpointCreateTool: Tool = {
     required: ["reason", "description"]
   },
   isMutating: false,
-  metadata: { effect: "write", concurrency: "serial", idempotent: false },
-  async run(args: { reason: CheckpointReason; description: string }, context?: ToolExecutionContext): Promise<string> {
+  async run(args: { reason: CheckpointReason; description: string }): Promise<string> {
     try {
-      const manager = context?.snapshotManager || getActiveSnapshotManager(context?.cwd);
+      const manager = getActiveSnapshotManager();
       const checkpoint = await manager.createCheckpoint({
         reason: args.reason,
         description: args.description
@@ -72,10 +71,9 @@ export const checkpointRollbackTool: Tool = {
     required: ["checkpoint_id"]
   },
   isMutating: true,
-  metadata: { effect: "write", concurrency: "serial", idempotent: false },
-  async run(args: { checkpoint_id: string }, context?: ToolExecutionContext): Promise<string> {
+  async run(args: { checkpoint_id: string }): Promise<string> {
     try {
-      const manager = context?.snapshotManager || getActiveSnapshotManager(context?.cwd);
+      const manager = getActiveSnapshotManager();
       const { rollbackResult, checkpoint } = await manager.restoreCheckpoint(args.checkpoint_id);
 
       if (!rollbackResult.success) {
@@ -109,10 +107,9 @@ export const checkpointListTool: Tool = {
     }
   },
   isMutating: false,
-  metadata: { effect: "read", concurrency: "parallel", idempotent: true },
-  async run(args?: { limit?: number }, context?: ToolExecutionContext): Promise<string> {
+  async run(args?: { limit?: number }): Promise<string> {
     try {
-      const manager = context?.snapshotManager || getActiveSnapshotManager(context?.cwd);
+      const manager = getActiveSnapshotManager();
       const list = await manager.listCheckpoints({ limit: args?.limit || 10 });
 
       if (list.length === 0) {

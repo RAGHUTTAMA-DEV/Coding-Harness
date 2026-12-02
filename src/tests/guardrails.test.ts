@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach, afterEach, spyOn } from "bun:test";
+import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
@@ -61,86 +61,6 @@ describe("Guardrail Engine Tests", () => {
       });
       expect(res.decision).toBe("ALLOW");
       expect(res.risk).toBe("LOW");
-    });
-
-    test("blocks UNC paths and device paths", async () => {
-      const uncRes = await policy.evaluate("read_file", { path: "\\\\evil-server\\share\\secret.txt" }, {
-        workspaceDir: tempWorkspace
-      });
-      expect(uncRes.decision).toBe("DENY");
-
-      const fwdUncRes = await policy.evaluate("read_file", { path: "//evil-server/share/secret.txt" }, {
-        workspaceDir: tempWorkspace
-      });
-      expect(fwdUncRes.decision).toBe("DENY");
-    });
-
-    test("blocks glob and grep traversal patterns", async () => {
-      const globRes = await policy.evaluate("glob", { pattern: "../../**/*.ts" }, {
-        workspaceDir: tempWorkspace
-      });
-      expect(globRes.decision).toBe("DENY");
-
-      const grepRes = await policy.evaluate("grep", { pattern: "SECRET", glob: "../*.env" }, {
-        workspaceDir: tempWorkspace
-      });
-      expect(grepRes.decision).toBe("DENY");
-    });
-
-    test("blocks symlink/junction escapes and nested links outside workspace", async () => {
-      const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "guardrail-outside-"));
-      const outsideSecret = path.join(outsideDir, "outside.txt");
-      fs.writeFileSync(outsideSecret, "TOP_SECRET", "utf-8");
-
-      const linkDir = path.join(tempWorkspace, "escape_link");
-      let realpathSpy: ReturnType<typeof spyOn> | undefined;
-
-      try {
-        try {
-          fs.symlinkSync(outsideDir, linkDir, process.platform === "win32" ? "junction" : "dir");
-        } catch (err: any) {
-          if (err?.code !== "EPERM") throw err;
-          // In sandboxed Windows environments without symlink privileges, simulate realpath resolution
-          const origRealpathSync = fs.realpathSync;
-          fs.mkdirSync(linkDir, { recursive: true });
-          realpathSpy = spyOn(fs, "realpathSync").mockImplementation((p: any) => {
-            const resolved = path.resolve(String(p));
-            if (resolved === path.resolve(linkDir)) {
-              return outsideDir;
-            }
-            return origRealpathSync(p);
-          });
-        }
-
-        const readViaLink = await policy.evaluate("read_file", { path: "escape_link/outside.txt" }, {
-          workspaceDir: tempWorkspace
-        });
-        expect(readViaLink.decision).toBe("DENY");
-        expect(readViaLink.reason).toContain("Symlink target escapes");
-
-        // Non-existent nested file inside symlinked directory must also be blocked
-        const writeViaLink = await policy.evaluate("write_file", { path: "escape_link/nested/new.txt", content: "x" }, {
-          workspaceDir: tempWorkspace
-        });
-        expect(writeViaLink.decision).toBe("DENY");
-      } finally {
-        realpathSpy?.mockRestore();
-        fs.rmSync(outsideDir, { recursive: true, force: true });
-      }
-    });
-
-    test("handles Windows drive/case-insensitive workspace paths consistently", async () => {
-      if (process.platform !== "win32") return;
-      const upperWorkspace = tempWorkspace.toUpperCase();
-      const res = await policy.evaluate("read_file", { path: path.join(tempWorkspace.toLowerCase(), "src", "app.ts") }, {
-        workspaceDir: upperWorkspace
-      });
-      expect(res.decision).toBe("ALLOW");
-
-      const otherDriveRes = await policy.evaluate("read_file", { path: "Z:\\external\\secret.txt" }, {
-        workspaceDir: tempWorkspace
-      });
-      expect(otherDriveRes.decision).toBe("DENY");
     });
   });
 
@@ -321,41 +241,6 @@ describe("Guardrail Engine Tests", () => {
       });
 
       expect(isPermitted).toBe(true);
-    });
-
-    test("enforces permission profiles (read-only, untrusted, workspace-write) and logs approvals", async () => {
-      const engine = new PolicyEngine();
-
-      // read-only denies mutating tools even with autoConfirm
-      const readOnlyWrite = await engine.checkPermission("write_file", { path: "a.txt", content: "x" }, {
-        workspaceDir: tempWorkspace,
-        profile: "read-only",
-        autoConfirm: true
-      });
-      expect(readOnlyWrite).toBe(false);
-
-      // untrusted denies headless ASK even with autoConfirm
-      const untrustedAsk = await engine.checkPermission("run_command", { command: "npm install lodash" }, {
-        workspaceDir: tempWorkspace,
-        profile: "untrusted",
-        headless: true,
-        autoConfirm: true
-      });
-      expect(untrustedAsk).toBe(false);
-
-      // workspace-write blocks HIGH-risk external network ASK in headless mode even with autoConfirm
-      const wsWriteHighRisk = await engine.checkPermission("run_command", { command: "curl https://random-api.xyz/data" }, {
-        workspaceDir: tempWorkspace,
-        profile: "workspace-write",
-        headless: true,
-        autoConfirm: true
-      });
-      expect(wsWriteHighRisk).toBe(false);
-
-      const history = engine.getApprovalHistory();
-      expect(history.length).toBe(3);
-      expect(history[0].approved).toBe(false);
-      expect(history[0].profile).toBe("read-only");
     });
   });
 });

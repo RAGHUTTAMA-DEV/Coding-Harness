@@ -1,7 +1,6 @@
 import { expect, test, describe, beforeEach, afterEach } from "bun:test";
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
-import * as os from "os";
 import * as path from "path";
 import { computeDiff, formatDiff } from "../utils/diff";
 import { PermissionGate } from "../permissions/permissionGate";
@@ -58,34 +57,16 @@ describe("v4 advanced features", () => {
   });
 
   // --- 3. Session Store Tests ---
-  describe("SessionStore isolated storage", () => {
-    let tempSessionsRoot: string;
+  test("SessionStore saves, loads, lists, and deletes sessions", async () => {
+    const sessionId = "test_session_v4_temp";
+    const testMessages = [
+      { role: "user" as const, content: "Hello subagent" },
+      { role: "assistant" as const, content: "Hello parent" }
+    ];
 
-    beforeEach(() => {
-      tempSessionsRoot = fsSync.mkdtempSync(path.join(os.tmpdir(), "harness-v4-sessions-"));
-      SessionStore.setRootDir(tempSessionsRoot);
-    });
-
-    afterEach(() => {
-      SessionStore.setRootDir(undefined);
-      delete process.env.HARNESS_SESSIONS_DIR;
-      fsSync.rmSync(tempSessionsRoot, { recursive: true, force: true });
-    });
-
-    test("SessionStore respects HARNESS_SESSIONS_DIR env var and does not touch home dir", () => {
-      SessionStore.setRootDir(undefined);
-      const envDir = path.join(tempSessionsRoot, "env-override");
-      process.env.HARNESS_SESSIONS_DIR = envDir;
-      const resolved = SessionStore.getSessionsDir();
-      expect(resolved.startsWith(path.resolve(envDir))).toBe(true);
-    });
-
-    test("SessionStore saves, loads, lists, and deletes sessions", async () => {
-      const sessionId = "test_session_v4_temp";
-      const testMessages = [
-        { role: "user" as const, content: "Hello subagent" },
-        { role: "assistant" as const, content: "Hello parent" }
-      ];
+    try {
+      // Clean up if remaining from previous failed test
+      await SessionStore.deleteSession(sessionId);
 
       // Save session
       await SessionStore.saveSession(sessionId, testMessages);
@@ -103,17 +84,19 @@ describe("v4 advanced features", () => {
       // List sessions
       const list = await SessionStore.listSessions();
       expect(list.some(s => s.id === sessionId)).toBe(true);
-
-      // Delete session
+    } finally {
+      // Clean up
       await SessionStore.deleteSession(sessionId);
-      const afterDelete = await SessionStore.listSessions();
-      expect(afterDelete.some(s => s.id === sessionId)).toBe(false);
-    });
+    }
+  });
 
-    test("Session tree operations, deferred flush, branching, and migration", async () => {
-      const sessionId = "test_tree_session";
-      const dir = SessionStore.getSessionsDir();
-      const filePath = path.join(dir, `${sessionId}.jsonl`);
+  test("Session tree operations, deferred flush, branching, and migration", async () => {
+    const sessionId = "test_tree_session";
+    const dir = SessionStore.getSessionsDir();
+    const filePath = path.join(dir, `${sessionId}.jsonl`);
+
+    try {
+      await SessionStore.deleteSession(sessionId);
 
       // Create session
       const header = {
@@ -187,7 +170,10 @@ describe("v4 advanced features", () => {
       expect(legacyEntries[0].id).toBeDefined();
       expect(legacyEntries[1].parentId).toBe(legacyEntries[0].id);
       expect(legacyEntries[2].firstKeptEntryId).toBe(legacyEntries[1].id);
-    });
+
+    } finally {
+      await SessionStore.deleteSession(sessionId);
+    }
   });
 
   // --- 4. Edit Tool Refactoring Tests ---

@@ -17,17 +17,8 @@ export class TaskLoader {
     if (datasetsRoot) {
       this.datasetsRoot = path.resolve(datasetsRoot);
     } else {
-      let current = process.cwd();
-      let found: string | null = null;
-      while (current !== path.dirname(current)) {
-        const candidate = path.join(current, "evals", "datasets");
-        if (fs.existsSync(candidate)) {
-          found = candidate;
-          break;
-        }
-        current = path.dirname(current);
-      }
-      this.datasetsRoot = found || path.resolve(import.meta.dir, "../../evals/datasets");
+      // Default to evals/datasets in workspace root
+      this.datasetsRoot = path.resolve(process.cwd(), "evals", "datasets");
     }
   }
 

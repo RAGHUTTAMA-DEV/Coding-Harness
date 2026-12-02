@@ -1,6 +1,5 @@
 import * as readline from "readline";
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import { GeminiClient, OllamaClient } from "../client";
 import { Agent } from "../agent";
@@ -10,8 +9,6 @@ import { McpServerRegistry } from "../mcp/serverRegistry";
 import { McpManager } from "../mcp/manager";
 import { PolicyEngine } from "../guardrails/policyEngine";
 import { SnapshotManager } from "../snapshots/snapshotManager";
-import { MentionResolver } from "../context/mentionResolver";
-import { SkillManager } from "../skills";
 
 type ModelChoice = {
   label: string;
@@ -90,7 +87,7 @@ function printHeaderBanner(activeModelLabel: string) {
 
   console.log(bottomBorder);
   console.log();
-  console.log(`  ${dim}exit    clear    /cd    /pwd    /models    /mode    /session    /skill    /snapshot    @file/@dir${reset}`);
+  console.log(`  ${dim}exit    clear    /models    /mode    /session help${reset}`);
   console.log();
   console.log(`  ${gold}◆ System${reset}       ${dim}loading system prompt and memory${reset}`);
   console.log(`  ${gold}◆ Ready${reset}        ${dim}agent online${reset}`);
@@ -207,50 +204,12 @@ function loadEnvFile(filePath: string) {
   }
 }
 
-export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
+async function main() {
   const modelName = "qwen3:14b";
   const ollamaUrl = "http://127.0.0.1:11434/api/chat";
-  const harnessRoot = path.resolve(import.meta.dir, "../..");
 
-  const cliArgs = initialArgs;
-  let workspaceDir = process.cwd();
-  let autoConfirm = false;
-  let permissionProfile: "read-only" | "workspace-write" | "trusted" | "untrusted" = "workspace-write";
-  const allowedPaths: string[] = [];
-
-  for (let i = 0; i < cliArgs.length; i++) {
-    const arg = cliArgs[i];
-    if (arg === "--allowall" || arg === "--allowall:true" || arg === "--allow-all" || arg === "--yes" || arg === "-y") {
-      autoConfirm = true;
-      permissionProfile = "trusted";
-    } else if (arg.startsWith("--profile=")) {
-      const p = arg.slice("--profile=".length) as any;
-      if (["read-only", "workspace-write", "trusted", "untrusted"].includes(p)) {
-        permissionProfile = p;
-      }
-    } else if (arg === "--profile" && cliArgs[i + 1]) {
-      const p = cliArgs[++i] as any;
-      if (["read-only", "workspace-write", "trusted", "untrusted"].includes(p)) {
-        permissionProfile = p;
-      }
-    } else if (arg.startsWith("--allow-path=")) {
-      allowedPaths.push(path.resolve(arg.slice("--allow-path=".length)));
-    } else if (arg === "--allow-path" && cliArgs[i + 1]) {
-      allowedPaths.push(path.resolve(cliArgs[++i]));
-    } else if (arg.startsWith("--cwd=")) {
-      workspaceDir = path.resolve(arg.slice("--cwd=".length));
-    } else if (arg === "--cwd" && cliArgs[i + 1]) {
-      workspaceDir = path.resolve(cliArgs[++i]);
-    } else if (!arg.startsWith("-") && fs.existsSync(path.resolve(arg)) && fs.statSync(path.resolve(arg)).isDirectory()) {
-      workspaceDir = path.resolve(arg);
-    }
-  }
-
-  // Load .env from target workspace first, then fallback to harness install root
-  loadEnvFile(path.resolve(workspaceDir, "src", ".env"));
-  loadEnvFile(path.resolve(workspaceDir, ".env"));
-  loadEnvFile(path.resolve(harnessRoot, "src", ".env"));
-  loadEnvFile(path.resolve(harnessRoot, ".env"));
+  loadEnvFile(path.resolve(process.cwd(), "src", ".env"));
+  loadEnvFile(path.resolve(process.cwd(), ".env"));
 
   const availableModels: ModelChoice[] = [
     {
@@ -293,12 +252,8 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
 
   let activeModelLabel = availableModels[0].label;
   try {
-    const modelCandidates = [
-      path.resolve(workspaceDir, ".sessions", "active_model.txt"),
-      path.resolve(harnessRoot, ".sessions", "active_model.txt")
-    ];
-    const savedModelPath = modelCandidates.find((p) => fs.existsSync(p));
-    if (savedModelPath) {
+    const savedModelPath = path.resolve(process.cwd(), ".sessions", "active_model.txt");
+    if (fs.existsSync(savedModelPath)) {
       const savedLabel = fs.readFileSync(savedModelPath, "utf-8").trim();
       const matched = availableModels.find((m) => m.label === savedLabel);
       if (matched) {
@@ -308,24 +263,18 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
   } catch (e) { }
   let activeClient = availableModels.find((m) => m.label === activeModelLabel)!.buildClient();
 
-  // 1. Auto-discover and connect configured MCP servers (workspace first, fallback to harness root)
-  const mcpCandidates = [
-    path.resolve(workspaceDir, ".mcp.json"),
-    path.resolve(harnessRoot, ".mcp.json")
-  ];
-  const mcpConfigPath = mcpCandidates.find((p) => fs.existsSync(p)) || mcpCandidates[0];
+  // 1. Auto-discover and connect configured MCP servers (e.g. DuckDuckGo)
+  const mcpConfigPath = path.resolve(process.cwd(), ".mcp.json");
   const mcpRegistry = new McpServerRegistry([], mcpConfigPath);
   mcpRegistry.loadFromFile();
 
-  const policyEngine = new PolicyEngine(undefined, permissionProfile);
+  const policyEngine = new PolicyEngine();
   const mcpManager = new McpManager({
     registry: mcpRegistry,
     policyEngine,
     getGuardrailContext: () => ({
-      workspaceDir,
-      autoConfirm,
-      profile: permissionProfile,
-      allowedPaths
+      workspaceDir: process.cwd(),
+      autoConfirm: false
     })
   });
 
@@ -366,74 +315,18 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
     console.log(`  \x1b[90mContinuing anyway...\x1b[0m\n`);
   }
 
-  let skillManager = new SkillManager(workspaceDir);
-  let mentionResolver = new MentionResolver(workspaceDir, skillManager);
-
-  const slashCommands = [
-    "/cd",
-    "/pwd",
-    "/models",
-    "/mode",
-    "/session",
-    "/session list",
-    "/session switch",
-    "/session new",
-    "/session clear",
-    "/skill",
-    "/skill list",
-    "/skill use",
-    "/skill activate",
-    "/skill deactivate",
-    "/skill show",
-    "/skill new",
-    "/snapshot",
-    "/snapshot create",
-    "/snapshot list",
-    "/snapshot restore",
-    "/snapshot diff",
-    "/checkpoint",
-    "/checkpoint create",
-    "/checkpoint list",
-    "/checkpoint restore",
-    "clear",
-    "exit"
-  ];
-
-  const completer = (line: string): [string[], string] => {
-    if (line.includes("@")) {
-      const { completions, prefix } = mentionResolver.getCompletions(line);
-      if (completions.length > 0) {
-        return [completions, prefix];
-      }
-    }
-
-    if (line.startsWith("/")) {
-      const hits = slashCommands.filter((c) => c.startsWith(line));
-      return [hits.length ? hits : slashCommands, line];
-    }
-
-    return [[], line];
-  };
-
   const rl = readline.createInterface({
     input: process.stdin,
-    output: process.stdout,
-    completer
+    output: process.stdout
   });
 
   const agent = new Agent({
     client: activeClient,
-    cwd: workspaceDir,
     rl,
-    autoConfirm,
-    permissionProfile,
-    allowedPaths,
+    tokenThreshold: 8000,
     policyEngine,
-    mcpManager,
-    skillManager
+    mcpManager
   });
-
-  console.log(`  \x1b[90mWorkspace: ${workspaceDir}  ·  Profile: ${permissionProfile}${autoConfirm ? " (auto-confirm)" : ""}\x1b[0m\n`);
 
   let currentSessionId = `session_${Date.now()}`;
   const latestSessionId = await SessionStore.getLatestSessionId();
@@ -523,39 +416,6 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
         await SessionStore.deleteSession(currentSessionId);
         currentSessionId = `session_${Date.now()}`;
         console.log("  \x1b[38;5;220m◆ Ready\x1b[0m        \x1b[90mConversation history cleared\x1b[0m\n");
-        promptUser();
-        return;
-      }
-
-      if (trimmed.toLowerCase() === "/pwd") {
-        console.log(`  \x1b[38;5;220m◆ Workspace\x1b[0m   \x1b[36m${workspaceDir}\x1b[0m\n`);
-        promptUser();
-        return;
-      }
-
-      if (trimmed.toLowerCase().startsWith("/cd")) {
-        const rawTarget = trimmed.slice(3).trim();
-        if (!rawTarget) {
-          console.log(`  \x1b[38;5;220m◆ Workspace\x1b[0m   \x1b[36m${workspaceDir}\x1b[0m`);
-          console.log(`  \x1b[90mUsage: /cd <directory>  (supports relative paths, absolute paths, or ~)\x1b[0m\n`);
-        } else {
-          const expanded =
-            rawTarget === "~"
-              ? os.homedir()
-              : rawTarget.startsWith("~/") || rawTarget.startsWith("~\\")
-              ? path.join(os.homedir(), rawTarget.slice(2))
-              : rawTarget;
-          const nextDir = path.resolve(workspaceDir, expanded);
-          try {
-            const resolved = agent.setCwd(nextDir);
-            workspaceDir = resolved;
-            skillManager = agent.getSkillManager();
-            mentionResolver = new MentionResolver(workspaceDir, skillManager);
-            console.log(`  \x1b[38;5;220m◆ Workspace\x1b[0m   \x1b[32m→ ${workspaceDir}\x1b[0m\n`);
-          } catch (err: any) {
-            console.log(`  \x1b[31m✖ Cannot change directory: ${err.message}\x1b[0m\n`);
-          }
-        }
         promptUser();
         return;
       }
@@ -749,83 +609,6 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
         return;
       }
 
-      if (trimmed.toLowerCase().startsWith("/skill")) {
-        const parts = trimmed.split(/\s+/);
-        const subCmd = parts[1] ? parts[1].toLowerCase() : "list";
-        const subArg = parts.slice(2).join(" ");
-
-        if (subCmd === "list") {
-          const list = skillManager.listSkills();
-          console.log(`  \x1b[38;5;220m◆ Skills\x1b[0m        \x1b[90mavailable skills (${list.length}):\x1b[0m`);
-          for (const s of list) {
-            const isActive = skillManager.isSkillActive(s.name);
-            const statusBadge = isActive
-              ? " \x1b[32m[ACTIVE]\x1b[0m"
-              : " \x1b[90m[inactive]\x1b[0m";
-            const tag = s.isBuiltin ? "\x1b[33mbuiltin\x1b[0m" : "\x1b[35mworkspace\x1b[0m";
-            console.log(`    \x1b[1m\x1b[38;5;220m• ${s.name}\x1b[0m \x1b[90m(${tag})\x1b[0m${statusBadge}`);
-            console.log(`      \x1b[90m${s.description}\x1b[0m`);
-          }
-          console.log();
-        } else if (subCmd === "use" || subCmd === "activate") {
-          if (!subArg) {
-            console.log(`  \x1b[31m✖ Usage: /skill use <skill_name>\x1b[0m\n`);
-          } else {
-            const ok = skillManager.activateSkill(subArg);
-            if (ok) {
-              agent.refreshToolsAndSystemPrompt();
-              console.log(`  \x1b[32m✔ Activated skill '${subArg}'.\x1b[0m\n`);
-            } else {
-              console.log(`  \x1b[31m✖ Skill '${subArg}' not found. Use /skill list to view skills.\x1b[0m\n`);
-            }
-          }
-        } else if (subCmd === "deactivate" || subCmd === "remove") {
-          if (!subArg) {
-            console.log(`  \x1b[31m✖ Usage: /skill deactivate <skill_name>\x1b[0m\n`);
-          } else {
-            const ok = skillManager.deactivateSkill(subArg);
-            if (ok) {
-              agent.refreshToolsAndSystemPrompt();
-              console.log(`  \x1b[33m✔ Deactivated skill '${subArg}'.\x1b[0m\n`);
-            } else {
-              console.log(`  \x1b[31m✖ Skill '${subArg}' is not currently active.\x1b[0m\n`);
-            }
-          }
-        } else if (subCmd === "show") {
-          if (!subArg) {
-            console.log(`  \x1b[31m✖ Usage: /skill show <skill_name>\x1b[0m\n`);
-          } else {
-            const skill = skillManager.getSkill(subArg);
-            if (!skill) {
-              console.log(`  \x1b[31m✖ Skill '${subArg}' not found.\x1b[0m\n`);
-            } else {
-              console.log(`  \x1b[38;5;220m◆ Skill: ${skill.name}\x1b[0m \x1b[90m(${skill.description})\x1b[0m\n`);
-              console.log(skill.instructions.split("\n").map(l => `    ${l}`).join("\n") + "\n");
-            }
-          }
-        } else if (subCmd === "new" || subCmd === "create") {
-          const skillName = parts[2];
-          const desc = parts.slice(3).join(" ") || "Custom workspace skill";
-          if (!skillName) {
-            console.log(`  \x1b[31m✖ Usage: /skill new <name> [description]\x1b[0m\n`);
-          } else {
-            const initialTemplate = `### Skill: ${skillName}\nDescribe guidelines and specific rules for this skill here.`;
-            const created = skillManager.createSkill(skillName, desc, initialTemplate);
-            console.log(`  \x1b[32m✔ Created skill '${created.name}' at:\x1b[0m \x1b[90m${created.path}\x1b[0m\n`);
-          }
-        } else {
-          console.log(`  \x1b[38;5;220m◆ Skill Commands:\x1b[0m`);
-          console.log(`    \x1b[38;5;220m/skill list\x1b[0m                 \x1b[90m- List all available skills\x1b[0m`);
-          console.log(`    \x1b[38;5;220m/skill use <name>\x1b[0m           \x1b[90m- Activate a skill\x1b[0m`);
-          console.log(`    \x1b[38;5;220m/skill deactivate <name>\x1b[0m    \x1b[90m- Deactivate a skill\x1b[0m`);
-          console.log(`    \x1b[38;5;220m/skill show <name>\x1b[0m          \x1b[90m- Show instructions for a skill\x1b[0m`);
-          console.log(`    \x1b[38;5;220m/skill new <name> [desc]\x1b[0m    \x1b[90m- Scaffold a new custom skill\x1b[0m\n`);
-        }
-
-        promptUser();
-        return;
-      }
-
       if (trimmed === "") {
         promptUser();
         return;
@@ -834,22 +617,7 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
       try {
         let isThinking = false;
 
-        // Resolve @ context mentions (@file, @dir, @skill, @path)
-        const resolvedContext = mentionResolver.resolve(trimmed);
-        let runInput = trimmed;
-
-        if (resolvedContext.hasMentions) {
-          const mentionBadges = resolvedContext.mentions
-            .map((m) => {
-              const icon = m.type === "file" ? "📄" : m.type === "dir" ? "📁" : "⚡";
-              return `${icon} \x1b[36m${m.raw}\x1b[0m \x1b[90m(${m.summary})\x1b[0m`;
-            })
-            .join("  ");
-          console.log(`  \x1b[38;5;220m◆ Context\x1b[0m       \x1b[90mAttached: ${mentionBadges}\x1b[0m\n`);
-          runInput = resolvedContext.augmentedPrompt;
-        }
-
-        await agent.run(runInput, {
+        await agent.run(trimmed, {
           onThinkingChunk: (chunk) => {
             if (!isThinking) {
               process.stdout.write("\n\x1b[90m│ 💭 \x1b[3mThinking...\x1b[0m\r\n");
@@ -927,9 +695,7 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
   promptUser();
 }
 
-if (import.meta.main) {
-  startRepl().catch((err) => {
-    console.error("Fatal error:", err);
-    process.exit(1);
-  });
-}
+main().catch((err) => {
+  console.error("Fatal error:", err);
+  process.exit(1);
+});

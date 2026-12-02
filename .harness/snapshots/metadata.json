@@ -32,6 +32,32 @@
         "src/tools/checkpoint.ts",
         "src/tools/index.ts"
       ]
+    },
+    "snap_1796217911958_pypwa": {
+      "id": "snap_1796217911958_pypwa",
+      "timestamp": "2026-12-02T13:25:13.367Z",
+      "description": "Automatic safety snapshot before restoring snap_1790747237309_eb8nk",
+      "creator": "auto",
+      "workspaceDir": "C:\\Users\\raghu\\OneDrive\\Documents\\Coding-harness",
+      "isGitRepo": true,
+      "gitRef": "0de417cbda0b94d6870f100dc0bc10c7500a500e",
+      "gitTree": "4416a96f18c403ee5ebc354e9c79e6d70ed9f01f",
+      "fileCount": 166,
+      "tags": [
+        "safety",
+        "pre-rollback"
+      ],
+      "changedFiles": [
+        "ROADMAP_TRACKER.md",
+        "src/guardrails/policyEngine.ts",
+        "src/orchestration/orchestrator.ts",
+        "src/orchestration/roles.ts",
+        "src/orchestration/taskGraph.ts",
+        "src/orchestration/worktree.ts",
+        "src/tests/phase3.test.ts",
+        "src/tools/index.ts",
+        "src/tools/orchestration.ts"
+      ]
     }
   },
   "checkpoints": {

@@ -584,36 +584,11 @@ export class Session {
 // ==========================================
 
 export class SessionStore {
-  private static customRootDir?: string;
-
-  /**
-   * Overrides the base sessions root directory (primarily for tests or custom deployments).
-   * Pass undefined to clear the override and fall back to env vars / ~/.harness.
-   */
-  public static setRootDir(dir?: string): void {
-    this.customRootDir = dir ? path.resolve(dir) : undefined;
-  }
-
-  public static getRootDir(): string | undefined {
-    return this.customRootDir;
-  }
-
-  public static getSessionsDir(cwd?: string): string {
-    const resolvedCwd = cwd ? path.resolve(cwd) : process.cwd();
+  public static getSessionsDir(): string {
+    const homeDir = os.homedir();
+    const resolvedCwd = process.cwd();
     const safePath = `--${resolvedCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
-
-    if (this.customRootDir) {
-      return path.join(this.customRootDir, safePath);
-    }
-
-    const envSessionsDir = process.env.HARNESS_SESSIONS_DIR?.trim();
-    if (envSessionsDir) {
-      return path.join(path.resolve(envSessionsDir), safePath);
-    }
-
-    const envHome = process.env.HARNESS_HOME?.trim();
-    const baseHome = envHome ? path.resolve(envHome) : os.homedir();
-    return path.join(baseHome, ".harness", "agent", "session", safePath);
+    return path.join(homeDir, ".harness", "agent", "session", safePath);
   }
 
   /**

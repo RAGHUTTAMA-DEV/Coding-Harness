@@ -1,5 +1,6 @@
 import { Glob } from "bun";
-import { Tool, ToolExecutionContext } from "./types";
+import * as fs from "fs/promises";
+import { Tool } from "./types";
 
 export const globTool: Tool = {
   name: "glob",
@@ -15,14 +16,12 @@ export const globTool: Tool = {
     required: ["pattern"]
   },
   isMutating: false,
-  metadata: { effect: "read", concurrency: "parallel", idempotent: true },
-  async run(args: { pattern: string }, context?: ToolExecutionContext): Promise<string> {
+  async run(args: { pattern: string }): Promise<string> {
     try {
-      const baseDir = context?.cwd || process.cwd();
       const glob = new Glob(args.pattern);
       const results: string[] = [];
 
-      for (const item of glob.scanSync({ cwd: baseDir })) {
+      for (const item of glob.scanSync({ cwd: process.cwd() })) {
         const normalized = item.replace(/\\/g, "/");
         if (
           normalized.includes("node_modules/") ||

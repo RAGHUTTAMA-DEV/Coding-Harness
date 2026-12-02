@@ -80,8 +80,7 @@ export function microcompact(messages: Message[]): Message[] {
  */
 export async function summarizeHistory(
   messages: Message[],
-  client: ChatModelClient,
-  options?: { signal?: AbortSignal; changedFiles?: string[] }
+  client: ChatModelClient
 ): Promise<{ messages: Message[]; summary: string }> {
   if (messages.length < 4) {
     return { messages, summary: "" };
@@ -122,9 +121,9 @@ export async function summarizeHistory(
     }
   }
 
-  // Never force a split that would break a tool-call/result sequence
+  // Bounded check to avoid extreme splits
   if (halfIndex <= 0 || halfIndex >= messages.length) {
-    return { messages, summary: "" };
+    halfIndex = originalHalfIndex;
   }
 
   const toSummarize = messages.slice(0, halfIndex);
@@ -157,29 +156,23 @@ export async function summarizeHistory(
     }
   }
 
-  const changedFilesNote =
-    options?.changedFiles && options.changedFiles.length > 0
-      ? `\nFiles modified so far: ${options.changedFiles.join(", ")}\n`
-      : "";
-
   const summaryPrompt = `You are a technical assistant. Summarize the following part of the conversation history.
-Focus on key decisions made, task requirements, code files modified, tests run, command results, and the current state of the implementation.
+Focus on key decisions made, code files modified, tests run, command results, and the current state of the implementation.
 Be highly concise, structured, and technical. Avoid any conversational greeting, preamble, or filler.
-${changedFilesNote}
+
 Conversation part to summarize:
 ---
 ${chatLog}
 ---
 Provide the technical summary now:`;
 
-  // Request client to generate summary
+  // Request Ollama client to generate summary (non-streaming, gather final output)
   const summaryMsg = await client.chatStream(
     [
       { role: "user", content: summaryPrompt }
     ],
     [], // No tools
-    () => {}, // No-op callback
-    options?.signal ? { signal: options.signal } : undefined
+    () => {} // No-op callback
   );
 
   const summaryText = summaryMsg.content.trim();

@@ -13,6 +13,7 @@ import { Tool, ToolContext, SubAgentLifecycleEvent, FileReadState } from "./tool
 import { invalidateFileRead } from "./tools/fileState";
 import { BackgroundJobManager } from "./runtime/backgroundJobs";
 import { getDirtyGitPaths, isGitRepository } from "./tools/git";
+import { getRepoIndexForWorkspace } from "./tools/repo";
 import { SnapshotManager, SnapshotMetadata, CheckpointMetadata, CheckpointReason, RollbackResult } from "./snapshots";
 import { setActiveSnapshotManager } from "./tools/checkpoint";
 import {
@@ -605,6 +606,7 @@ Strict Guidelines:
       if (tool.name !== "write_file" && tool.name !== "edit_file") {
         invalidateFileRead(this.readFiles, absPath);
       }
+      getRepoIndexForWorkspace(baseDir).refreshFile(absPath);
       const invalidatedCount = this.contextManager.invalidateStaleReads(absPath, baseDir);
       if (invalidatedCount > 0 && events.onStaleReadInvalidated) {
         events.onStaleReadInvalidated(absPath);

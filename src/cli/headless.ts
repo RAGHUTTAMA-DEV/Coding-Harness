@@ -139,7 +139,6 @@ async function buildAgent(resolvedCwd: string, maxIterations?: number): Promise<
     headless: true,
     autoConfirm: true,
     maxIterations: maxIterations ?? 30,
-    tokenThreshold: 8000,
     policyEngine,
     mcpManager
   });

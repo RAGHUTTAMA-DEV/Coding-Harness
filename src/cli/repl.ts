@@ -425,7 +425,6 @@ export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
     client: activeClient,
     cwd: workspaceDir,
     rl,
-    tokenThreshold: 8000,
     autoConfirm,
     permissionProfile,
     allowedPaths,

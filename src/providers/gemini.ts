@@ -154,26 +154,34 @@ export class GeminiClient implements ChatModelClient {
         }
       : undefined;
 
-    const contents = nonSystemMessages.map(message => {
+    const contents: Array<{ role: string; parts: GeminiPart[] }> = [];
+
+    for (const message of nonSystemMessages) {
       if (message.role === "tool") {
-        return {
-          role: "user",
-          parts: [
-            {
-              functionResponse: {
-                name: message.name || "tool",
-                response: { content: message.content }
-              }
-            }
-          ]
+        const fnPart: GeminiPart = {
+          functionResponse: {
+            name: message.name || "tool",
+            response: { content: message.content }
+          }
         };
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === "user" && prev.parts.some(p => p.functionResponse)) {
+          prev.parts.push(fnPart);
+        } else {
+          contents.push({
+            role: "user",
+            parts: [fnPart]
+          });
+        }
+        continue;
       }
 
       if (message.role === "assistant" && message.raw_parts && message.raw_parts.length > 0) {
-        return {
+        contents.push({
           role: "model",
           parts: message.raw_parts
-        };
+        });
+        continue;
       }
 
       const parts: GeminiPart[] = [];
@@ -204,11 +212,11 @@ export class GeminiClient implements ChatModelClient {
         parts.push({ thought_signature: message.thought_signature });
       }
 
-      return {
+      contents.push({
         role: message.role === "assistant" ? "model" : "user",
         parts
-      };
-    });
+      });
+    }
 
     return { systemInstruction, contents };
   }

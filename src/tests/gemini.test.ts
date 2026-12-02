@@ -238,5 +238,42 @@ describe("GeminiClient thought_signature handling", () => {
       )
     ).rejects.toThrow();
   });
+
+  test("merges consecutive tool responses into a single user turn for parallel tool calls", async () => {
+    const client = new GeminiClient({ apiKey: "test-api-key" });
+    let capturedBody: any;
+
+    global.fetch = (async (_url: any, init?: RequestInit) => {
+      capturedBody = JSON.parse(init?.body as string);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "ok" }], role: "model" } }]
+        }),
+        { status: 200 }
+      );
+    }) as any;
+
+    const messages: Message[] = [
+      { role: "user", content: "Inspect symbols" },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          { id: "1", function: { name: "symbol_outline", arguments: { path: "src/agent.ts" } } },
+          { id: "2", function: { name: "symbol_search", arguments: { query: "Policy" } } }
+        ]
+      },
+      { role: "tool", name: "symbol_outline", tool_call_id: "1", content: "outline-result" },
+      { role: "tool", name: "symbol_search", tool_call_id: "2", content: "search-result" }
+    ];
+
+    await client.chatStream(messages, [], () => {});
+
+    expect(capturedBody.contents.length).toBe(3);
+    expect(capturedBody.contents[2].role).toBe("user");
+    expect(capturedBody.contents[2].parts.length).toBe(2);
+    expect(capturedBody.contents[2].parts[0].functionResponse.name).toBe("symbol_outline");
+    expect(capturedBody.contents[2].parts[1].functionResponse.name).toBe("symbol_search");
+  });
 });
 

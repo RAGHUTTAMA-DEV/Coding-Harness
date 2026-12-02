@@ -15,6 +15,15 @@ import {
   checkpointListTool
 } from "./checkpoint";
 import { gitStatusTool, gitDiffTool, gitRollbackTool } from "./git";
+import {
+  repoMapTool,
+  symbolOutlineTool,
+  symbolSearchTool,
+  findDefinitionTool,
+  findReferencesTool,
+  diagnosticsTool,
+  selectTestsTool
+} from "./repo";
 import { Tool } from "./types";
 
 export type { Tool };
@@ -40,7 +49,14 @@ export const builtInTools: Tool[] = [
   checkpointListTool,
   gitStatusTool,
   gitDiffTool,
-  gitRollbackTool
+  gitRollbackTool,
+  repoMapTool,
+  symbolOutlineTool,
+  symbolSearchTool,
+  findDefinitionTool,
+  findReferencesTool,
+  diagnosticsTool,
+  selectTestsTool
 ];
 
 export const tools: Tool[] = [...builtInTools];

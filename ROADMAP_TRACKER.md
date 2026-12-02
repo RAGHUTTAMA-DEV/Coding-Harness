@@ -10,8 +10,8 @@
 | Phase | Name | Status | Progress |
 |---|---|---|:---:|
 | **Phase 1** | Core Developer Experience | Completed | 100% |
-| **Phase 2** | Repository Intelligence | Planning | 0% |
-| **Phase 3** | Controlled Orchestration | Pending | 0% |
+| **Phase 2** | Repository Intelligence | Completed | 100% |
+| **Phase 3** | Controlled Orchestration | Planning | 0% |
 | **Phase 4** | Provider and MCP Ecosystem | Pending | 0% |
 | **Phase 5** | Measurement and Advanced Capabilities | Pending | 0% |
 
@@ -41,27 +41,29 @@
 
 ## Phase 2 — Repository Intelligence
 
-**Status:** Planning (awaiting plan approval)
+**Status:** Completed
 
-| # | Feature | Target Files | Status | Tests |
+| # | Feature | Implemented Files | Status | Tests |
 |---|---|---|---|---|
-| 2.1 | Incremental indexing | `src/repo/repoIndex.ts`, `src/agent.ts` | Pending | - |
-| 2.2 | Repository map (`repo_map`) | `src/repo/repoMap.ts`, `src/tools/repo.ts`, `src/tools/index.ts` | Pending | - |
-| 2.3 | TS/JS symbol outline & navigation | `src/repo/symbols.ts`, `src/tools/repo.ts` | Pending | - |
-| 2.4 | Diagnostics integration (`diagnostics`) | `src/repo/diagnostics.ts`, `src/tools/repo.ts` | Pending | - |
-| 2.5 | Dependency-aware test selection (`select_tests`) | `src/repo/testSelector.ts`, `src/tools/repo.ts` | Pending | - |
+| 2.1 | Incremental indexing | `src/repo/repoIndex.ts`, `src/agent.ts` | Completed | `src/tests/phase2.test.ts` |
+| 2.2 | Repository map (`repo_map`) | `src/repo/repoMap.ts`, `src/tools/repo.ts`, `src/tools/index.ts` | Completed | `src/tests/phase2.test.ts` |
+| 2.3 | Multi-language symbol outline & navigation | `src/repo/symbols.ts`, `src/tools/repo.ts` | Completed | `src/tests/phase2.test.ts` |
+| 2.4 | Language-agnostic diagnostics integration (`diagnostics`) | `src/repo/diagnostics.ts`, `src/tools/repo.ts` | Completed | `src/tests/phase2.test.ts` |
+| 2.5 | Dependency-aware test selection (`select_tests`) | `src/repo/testSelector.ts`, `src/tools/repo.ts` | Completed | `src/tests/phase2.test.ts` |
 
 ---
 
 ## Phase 3 — Controlled Orchestration
 
-**Status:** Pending
+**Status:** Planning (awaiting plan approval)
 
-- [ ] 3.1 Persistent task graph
-- [ ] 3.2 Specialized role configurations
-- [ ] 3.3 Bounded worker scheduling
-- [ ] 3.4 Git worktree isolation for mutating workers
-- [ ] 3.5 Independent review and verification
+| # | Feature | Target Files | Status | Tests |
+|---|---|---|---|---|
+| 3.1 | Persistent task graph | `src/orchestration/taskGraph.ts`, `src/tools/orchestration.ts` | Pending | - |
+| 3.2 | Specialized role configurations | `src/orchestration/roles.ts` | Pending | - |
+| 3.3 | Bounded worker scheduling | `src/orchestration/orchestrator.ts`, `src/tools/orchestration.ts` | Pending | - |
+| 3.4 | Git worktree isolation for mutating workers | `src/orchestration/worktree.ts`, `src/tools/orchestration.ts` | Pending | - |
+| 3.5 | Independent review and verification | `src/orchestration/orchestrator.ts`, `src/tools/index.ts` | Pending | - |
 
 ---
 

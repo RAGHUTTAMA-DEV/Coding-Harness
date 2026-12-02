@@ -109,17 +109,23 @@ export class ContextManager {
    * Scans history and invalidates any read_file results targeting the mutated path.
    * Replaces file contents with a clean tombstone to save space and prevent stale contexts.
    */
-  invalidateStaleReads(mutatedPath: string): number {
-    const resolvedMutation = path.resolve(mutatedPath);
+  invalidateStaleReads(mutatedPath: string, baseDir: string = process.cwd()): number {
+    const resolvedMutation = path.resolve(baseDir, mutatedPath);
 
     // Build map of tool call IDs to arguments to inspect read paths
     const toolCallInfo = new Map<string, { name: string; args: any }>();
     for (const msg of this.messages) {
       if (msg.role === "assistant" && msg.tool_calls) {
         for (const tc of msg.tool_calls) {
+          let parsedArgs = tc.function.arguments;
+          if (typeof parsedArgs === "string") {
+            try {
+              parsedArgs = JSON.parse(parsedArgs);
+            } catch {}
+          }
           toolCallInfo.set(tc.id, {
             name: tc.function.name,
-            args: tc.function.arguments
+            args: parsedArgs
           });
         }
       }
@@ -130,7 +136,7 @@ export class ContextManager {
       if (msg.role === "tool" && msg.name === "read_file") {
         const info = toolCallInfo.get(msg.tool_call_id || "");
         if (info && info.args && info.args.path) {
-          const resolvedReadPath = path.resolve(info.args.path);
+          const resolvedReadPath = path.resolve(baseDir, info.args.path);
           if (resolvedReadPath === resolvedMutation) {
             // Update only if not already tombstoned
             if (!msg.content.startsWith("[File content of")) {

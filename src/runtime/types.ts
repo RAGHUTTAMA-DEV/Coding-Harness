@@ -60,7 +60,17 @@ export interface StallStatus {
   message?: string;
 }
 
+export interface InFlightToolRecord {
+  id: string;
+  tool: string;
+  effect?: "read" | "write" | "external";
+  status: "started" | "completed" | "interrupted";
+  startedAt: string;
+  completedAt?: string;
+}
+
 export interface TaskRecord {
+  schemaVersion?: number;
   runId: string;
   state: TaskState;
   task: string;
@@ -75,6 +85,7 @@ export interface TaskRecord {
   filesChanged: string[];
   lastCheckpointId?: string;
   lastSnapshotId?: string;
+  inFlightToolCalls?: InFlightToolRecord[];
   error?: string;
   stopReason?: string;
   metadata?: Record<string, any>;

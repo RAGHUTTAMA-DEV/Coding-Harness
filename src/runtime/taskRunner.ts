@@ -64,6 +64,14 @@ export class TaskRunner {
   }
 
   /**
+   * Scans persisted tasks for any left RUNNING/WAITING/RECOVERING from a crashed process
+   * and transitions them to PAUSED with interrupted in-flight tool calls marked.
+   */
+  public recoverCrashedTasks(): TaskRecord[] {
+    return this.taskStore.recoverInterruptedTasks();
+  }
+
+  /**
    * Request that an active running task be paused at the next turn boundary.
    */
   public pauseTask(runId: string): boolean {

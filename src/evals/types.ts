@@ -96,6 +96,11 @@ export interface EvalResult {
   status: "passed" | "failed";
   evaluators: Record<string, EvaluatorResult>;
   metrics: TaskRunMetrics;
+  metadata?: {
+    model?: string;
+    provider?: string;
+    benchmarkVersion?: string;
+  };
   error?: string;
 }
 

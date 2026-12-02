@@ -85,21 +85,22 @@ export class EvalRunner {
     }
 
     // 3. Post-execution: Inject hidden tests into the workspace for verification
-    this.taskLoader.injectHiddenTests(workspaceDir, task);
+    const effectiveTask: EvalTask = structuredClone(task);
+    this.taskLoader.injectHiddenTests(workspaceDir, effectiveTask);
 
-    // If task has hidden test commands, append them to verification test commands
-    if (task.hiddenTests?.commands && task.hiddenTests.commands.length > 0) {
-      if (!task.verification) {
-        task.verification = {};
+    // If task has hidden test commands, append them to verification test commands (without mutating input task)
+    if (effectiveTask.hiddenTests?.commands && effectiveTask.hiddenTests.commands.length > 0) {
+      if (!effectiveTask.verification) {
+        effectiveTask.verification = {};
       }
-      const existingCmd = task.verification.testCommand;
-      const hiddenCmd = task.hiddenTests.commands.join(" && ");
-      task.verification.testCommand = existingCmd ? `${existingCmd} && ${hiddenCmd}` : hiddenCmd;
+      const existingCmd = effectiveTask.verification.testCommand;
+      const hiddenCmd = effectiveTask.hiddenTests.commands.join(" && ");
+      effectiveTask.verification.testCommand = existingCmd ? `${existingCmd} && ${hiddenCmd}` : hiddenCmd;
     }
 
     // 4. Run evaluators
     const evalContext: EvaluatorContext = {
-      task,
+      task: effectiveTask,
       workspaceDir,
       filesChanged: executionResult.filesChanged,
       metrics: executionResult.metrics
@@ -123,11 +124,15 @@ export class EvalRunner {
     const result: EvalResult = {
       runId,
       timestamp,
-      taskId: task.id,
-      taskDescription: task.description,
+      taskId: effectiveTask.id,
+      taskDescription: effectiveTask.description,
       status: overallPassed ? "passed" : "failed",
       evaluators: evaluatorResults,
       metrics: executionResult.metrics,
+      metadata: {
+        model: this.client?.getModelName?.(),
+        benchmarkVersion: "1.0.0"
+      },
       error: executionError
     };
 
@@ -182,7 +187,7 @@ export class EvalRunner {
       output,
       filesChanged: changed,
       metrics: {
-        iterations: 1, // Agent executes run loop
+        iterations: agent.getLastRunIterations(),
         toolCalls: toolCallsCount,
         tokens: agent.getTotalTokens(),
         durationMs: 0,
@@ -195,16 +200,14 @@ export class EvalRunner {
    * Save structured result JSON to results directory
    */
   private saveResult(result: EvalResult): void {
-    try {
-      const runDir = path.join(this.resultsDir, result.runId);
-      if (!fs.existsSync(runDir)) {
-        fs.mkdirSync(runDir, { recursive: true });
-      }
-      const filePath = path.join(runDir, `${result.taskId}.json`);
-      fs.writeFileSync(filePath, JSON.stringify(result, null, 2), "utf-8");
-    } catch {
-      // Ignore write errors in eval runner
+    const runDir = path.join(this.resultsDir, result.runId);
+    if (!fs.existsSync(runDir)) {
+      fs.mkdirSync(runDir, { recursive: true });
     }
+    const filePath = path.join(runDir, `${result.taskId}.json`);
+    const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tempPath, JSON.stringify(result, null, 2), "utf-8");
+    fs.renameSync(tempPath, filePath);
   }
 
   /**

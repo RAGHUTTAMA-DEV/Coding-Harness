@@ -36,6 +36,7 @@ import {
 import { SkillManager } from "./skills";
 import { WorkspaceTracker } from "./utils/workspaceTracker";
 import { scheduleToolExecutions, ScheduledToolItem } from "./runtime/toolScheduler";
+import { EventBus } from "./observability";
 
 export interface AgentEvents {
   onTextChunk?: (text: string) => void;
@@ -89,6 +90,8 @@ export class Agent {
   private allowedTools?: string[];
   private permissionProfile: PermissionProfile;
   private workspaceTracker: WorkspaceTracker;
+  private eventBus?: EventBus;
+  private lastRunIterations: number = 0;
 
   constructor(options: {
     client: ChatModelClient;
@@ -122,6 +125,7 @@ export class Agent {
     maxDelegationDepth?: number;
     allowedTools?: string[];
     permissionProfile?: PermissionProfile;
+    eventBus?: EventBus;
   }) {
     this.client = options.client;
     this.rl = options.rl;
@@ -132,6 +136,7 @@ export class Agent {
     this.maxDelegationDepth = options.maxDelegationDepth ?? 2;
     this.allowedTools = options.allowedTools;
     this.permissionProfile = options.permissionProfile || (this.isSubAgent ? "read-only" : "workspace-write");
+    this.eventBus = options.eventBus;
     this.toolExecutionMode = options.toolExecutionMode || "parallel";
     this.headless = options.headless || false;
     this.autoConfirm = options.autoConfirm || false;
@@ -305,6 +310,18 @@ export class Agent {
 
   getSkillManager(): SkillManager {
     return this.skillManager;
+  }
+
+  getEventBus(): EventBus | undefined {
+    return this.eventBus;
+  }
+
+  setEventBus(bus: EventBus): void {
+    this.eventBus = bus;
+  }
+
+  getLastRunIterations(): number {
+    return this.lastRunIterations;
   }
 
   setVerificationConfig(config: VerificationConfig): void {
@@ -537,7 +554,7 @@ Strict Guidelines:
     }
 
     for (const absPath of touchedAbsPaths) {
-      const invalidatedCount = this.contextManager.invalidateStaleReads(absPath);
+      const invalidatedCount = this.contextManager.invalidateStaleReads(absPath, baseDir);
       if (invalidatedCount > 0 && events.onStaleReadInvalidated) {
         events.onStaleReadInvalidated(absPath);
       }
@@ -546,7 +563,7 @@ Strict Guidelines:
 
   private async checkToolPermission(tool: Tool, toolArgs: any): Promise<boolean> {
     if (this.policyEngine) {
-      return await this.policyEngine.checkPermission(
+      const approved = await this.policyEngine.checkPermission(
         tool.name,
         toolArgs,
         {
@@ -558,6 +575,21 @@ Strict Guidelines:
         },
         this.rl
       );
+      const latest = this.policyEngine.getApprovalHistory().at(-1);
+      if (latest) {
+        this.eventBus?.emit({
+          type: approved ? "guardrail.checked" : "guardrail.blocked",
+          runId: this.agentId,
+          agentId: this.agentId,
+          parentAgentId: this.parentAgentId,
+          tool: tool.name,
+          decision: latest.decision,
+          risk: latest.risk,
+          reason: latest.reason || "Policy check",
+          status: approved ? "ok" : "blocked"
+        });
+      }
+      return approved;
     }
     if (tool.isMutating) {
       return await PermissionGate.checkPermission(
@@ -605,8 +637,41 @@ Strict Guidelines:
     }
 
     this.recoveryEngine.setEventCallbacks({
-      onRecoveryStarted: events.onRecoveryStarted,
-      onRecoveryCompleted: events.onRecoveryCompleted
+      onRecoveryStarted: (ctx, action) => {
+        this.eventBus?.emit({
+          type: "recovery.started",
+          runId: this.agentId,
+          agentId: this.agentId,
+          parentAgentId: this.parentAgentId,
+          action,
+          failureClass: ctx.failureClass,
+          status: "started"
+        });
+        events.onRecoveryStarted?.(ctx, action);
+      },
+      onRecoveryCompleted: (res) => {
+        this.eventBus?.emit({
+          type: "recovery.completed",
+          runId: this.agentId,
+          agentId: this.agentId,
+          parentAgentId: this.parentAgentId,
+          action: res.action,
+          success: res.success,
+          status: res.success ? "ok" : "error"
+        });
+        events.onRecoveryCompleted?.(res);
+      }
+    });
+    const runStartMs = Date.now();
+    this.lastRunIterations = 0;
+    this.eventBus?.emit({
+      type: "run.started",
+      runId: this.agentId,
+      agentId: this.agentId,
+      parentAgentId: this.parentAgentId,
+      task: userInput.slice(0, 200),
+      cwd: this.cwd,
+      status: "started"
     });
     try {
       this.workspaceTracker.captureBaseline();
@@ -662,6 +727,7 @@ Strict Guidelines:
         }
 
         iterations++;
+        this.lastRunIterations = iterations;
         if (this.maxIterations !== undefined && iterations > this.maxIterations) {
           throw new Error(`Max iterations cap of ${this.maxIterations} reached.`);
         }
@@ -703,13 +769,38 @@ Strict Guidelines:
           signal: runController.signal,
           changedFiles: this.getFilesChanged()
         });
-        if (preTurnSummary && events.onCompaction) {
-          events.onCompaction(preTurnSummary);
+        if (preTurnSummary) {
+          const latestCompaction = this.contextManager.getCompactionHistory().at(-1);
+          this.eventBus?.emit({
+            type: "context.compacted",
+            runId: this.agentId,
+            agentId: this.agentId,
+            parentAgentId: this.parentAgentId,
+            reason: latestCompaction?.reason,
+            tokensBefore: latestCompaction?.tokensBefore,
+            tokensAfter: latestCompaction?.tokensAfter,
+            status: "ok"
+          });
+          if (events.onCompaction) {
+            events.onCompaction(preTurnSummary);
+          }
         }
 
         const payload = this.contextManager.getPayload();
 
         this.stallDetector?.recordModelRequest();
+        const modelName = this.client.getModelName?.() || "unknown";
+        const modelStartMs = Date.now();
+        let firstTokenMs: number | undefined;
+        this.eventBus?.emit({
+          type: "model.request",
+          runId: this.agentId,
+          agentId: this.agentId,
+          parentAgentId: this.parentAgentId,
+          model: modelName,
+          messageCount: payload.length,
+          status: "started"
+        });
 
         // Stream the response from the LLM 
         let assistantMessage;
@@ -721,6 +812,9 @@ Strict Guidelines:
               payload,
               this.getAvailableToolDefinitions(),
               (chunk) => {
+                if (firstTokenMs === undefined && (chunk.content || chunk.thinking || chunk.toolCalls?.length)) {
+                  firstTokenMs = Date.now() - modelStartMs;
+                }
                 if (chunk.content && events.onTextChunk) {
                   events.onTextChunk(chunk.content);
                 }
@@ -747,6 +841,21 @@ Strict Guidelines:
         if (!assistantMessage) {
           throw new Error("Failed to retrieve completion from Ollama client.");
         }
+
+        this.eventBus?.emit({
+          type: "model.response",
+          runId: this.agentId,
+          agentId: this.agentId,
+          parentAgentId: this.parentAgentId,
+          model: modelName,
+          firstTokenMs,
+          durationMs: Date.now() - modelStartMs,
+          promptTokens: assistantMessage.usage?.prompt_tokens,
+          completionTokens: assistantMessage.usage?.completion_tokens,
+          totalTokens: assistantMessage.usage?.total_tokens,
+          toolCallCount: assistantMessage.tool_calls?.length ?? 0,
+          status: "ok"
+        });
 
         this.stallDetector?.recordModelResponse();
 
@@ -779,7 +888,18 @@ Strict Guidelines:
 
             if (hasAnyCheck) {
               const filesChanged = this.getFilesChanged();
+              const verifyStartMs = Date.now();
               const verificationResult = await this.verifier.verify(filesChanged, verificationCycle);
+              this.eventBus?.emit({
+                type: "verification.completed",
+                runId: this.agentId,
+                agentId: this.agentId,
+                parentAgentId: this.parentAgentId,
+                passed: verificationResult.passed,
+                cycle: verificationCycle,
+                durationMs: Date.now() - verifyStartMs,
+                status: verificationResult.passed ? "ok" : "error"
+              });
 
               if (verificationResult.passed) {
                 if (events.onVerificationCompleted) {
@@ -871,11 +991,33 @@ Strict Guidelines:
                   if (!approved) {
                     result = `Error: Permission denied by user for executing '${tool.name}'.`;
                   } else {
+                    const toolStartMs = Date.now();
+                    this.eventBus?.emit({
+                      type: "tool.started",
+                      runId: this.agentId,
+                      agentId: this.agentId,
+                      parentAgentId: this.parentAgentId,
+                      tool: tool.name,
+                      toolCallId: toolCall.id,
+                      status: "started"
+                    });
                     try {
                       result = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
                       this.recordToolFileChanges(tool, toolArgs, result, events);
                     } catch (err: any) {
                       result = `Error executing tool: ${err.message}`;
+                    } finally {
+                      this.eventBus?.emit({
+                        type: "tool.completed",
+                        runId: this.agentId,
+                        agentId: this.agentId,
+                        parentAgentId: this.parentAgentId,
+                        tool: tool.name,
+                        toolCallId: toolCall.id,
+                        success: !result.startsWith("Error:"),
+                        durationMs: Date.now() - toolStartMs,
+                        status: result.startsWith("Error:") ? "error" : "ok"
+                      });
                     }
                   }
                 }
@@ -998,14 +1140,38 @@ Strict Guidelines:
           const results = await scheduleToolExecutions(
             preparedCalls,
             async (item) => {
-              const { tool, toolArgs } = item;
+              const { tool, toolArgs, toolCall } = item;
               if (!tool) return item.errorResult ?? "Error: Tool missing.";
+              const toolStartMs = Date.now();
+              this.eventBus?.emit({
+                type: "tool.started",
+                runId: this.agentId,
+                agentId: this.agentId,
+                parentAgentId: this.parentAgentId,
+                tool: tool.name,
+                toolCallId: toolCall.id,
+                status: "started"
+              });
+              let res = "";
               try {
-                const res = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
+                res = await tool.run(toolArgs, this.buildToolContext(runController.signal, events));
                 this.recordToolFileChanges(tool, toolArgs, res, events);
                 return res;
               } catch (err: any) {
-                return `Error executing tool: ${err.message}`;
+                res = `Error executing tool: ${err.message}`;
+                return res;
+              } finally {
+                this.eventBus?.emit({
+                  type: "tool.completed",
+                  runId: this.agentId,
+                  agentId: this.agentId,
+                  parentAgentId: this.parentAgentId,
+                  tool: tool.name,
+                  toolCallId: toolCall.id,
+                  success: !res.startsWith("Error:"),
+                  durationMs: Date.now() - toolStartMs,
+                  status: res.startsWith("Error:") ? "error" : "ok"
+                });
               }
             },
             { maxConcurrency: 4, signal: runController.signal }
@@ -1059,7 +1225,29 @@ Strict Guidelines:
         events.onCompaction(summaryText);
       }
 
+      this.eventBus?.emit({
+        type: "run.completed",
+        runId: this.agentId,
+        agentId: this.agentId,
+        parentAgentId: this.parentAgentId,
+        durationMs: Date.now() - runStartMs,
+        filesChanged: this.filesChanged.size,
+        totalTokens: this.getTotalTokens(),
+        status: "ok"
+      });
+
       return finalAssistantText;
+    } catch (runErr: any) {
+      this.eventBus?.emit({
+        type: "run.failed",
+        runId: this.agentId,
+        agentId: this.agentId,
+        parentAgentId: this.parentAgentId,
+        durationMs: Date.now() - runStartMs,
+        error: runErr?.message || String(runErr),
+        status: "error"
+      });
+      throw runErr;
     } finally {
       if (runOptions?.signal) {
         runOptions.signal.removeEventListener("abort", onExternalAbort);

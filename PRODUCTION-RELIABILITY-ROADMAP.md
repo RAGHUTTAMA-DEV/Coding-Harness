@@ -487,12 +487,12 @@ A release should require:
 -   [x] Untrusted command execution uses an explicit sandbox profile.
 -   [x] DENY cannot be bypassed by headless or auto-confirm settings.
 -   [x] Process trees are terminated on cancellation.
--   [ ] Sessions recover safely after a crash.
--   [ ] Tool execution and verification are traceable through structured
+-   [x] Sessions recover safely after a crash.
+-   [x] Tool execution and verification are traceable through structured
     events.
--   [ ] Eval results are reproducible and persistence errors are
+-   [x] Eval results are reproducible and persistence errors are
     visible.
--   [ ] CI validates tests, type checking, security regressions and
+-   [x] CI validates tests, type checking, security regressions and
     packaging.
 
 ## 8. Implementation instructions for the coding agent

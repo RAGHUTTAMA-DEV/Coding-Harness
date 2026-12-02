@@ -9,7 +9,10 @@ import { ContextManager } from "./context/contextManager";
 import { PolicyEngine } from "./guardrails/policyEngine";
 import type { PermissionProfile } from "./guardrails/types";
 import { McpManager } from "./mcp/manager";
-import { Tool, ToolContext, SubAgentLifecycleEvent } from "./tools/types";
+import { Tool, ToolContext, SubAgentLifecycleEvent, FileReadState } from "./tools/types";
+import { invalidateFileRead } from "./tools/fileState";
+import { BackgroundJobManager } from "./runtime/backgroundJobs";
+import { getDirtyGitPaths, isGitRepository } from "./tools/git";
 import { SnapshotManager, SnapshotMetadata, CheckpointMetadata, CheckpointReason, RollbackResult } from "./snapshots";
 import { setActiveSnapshotManager } from "./tools/checkpoint";
 import {
@@ -68,6 +71,9 @@ export class Agent {
   private maxIterations?: number;
   private cwd?: string;
   private filesChanged: Set<string> = new Set();
+  private preExistingDirtyFiles: Set<string> = new Set();
+  private readFiles: Map<string, FileReadState> = new Map();
+  private backgroundJobManager: BackgroundJobManager = new BackgroundJobManager();
   private policyEngine?: PolicyEngine;
   private mcpManager?: McpManager;
   private snapshotManager: SnapshotManager;
@@ -88,6 +94,7 @@ export class Agent {
   private delegationDepth: number;
   private maxDelegationDepth: number;
   private allowedTools?: string[];
+  private allowedPaths?: string[];
   private permissionProfile: PermissionProfile;
   private workspaceTracker: WorkspaceTracker;
   private eventBus?: EventBus;
@@ -124,6 +131,7 @@ export class Agent {
     delegationDepth?: number;
     maxDelegationDepth?: number;
     allowedTools?: string[];
+    allowedPaths?: string[];
     permissionProfile?: PermissionProfile;
     eventBus?: EventBus;
   }) {
@@ -135,6 +143,7 @@ export class Agent {
     this.delegationDepth = options.delegationDepth ?? 0;
     this.maxDelegationDepth = options.maxDelegationDepth ?? 2;
     this.allowedTools = options.allowedTools;
+    this.allowedPaths = options.allowedPaths;
     this.permissionProfile = options.permissionProfile || (this.isSubAgent ? "read-only" : "workspace-write");
     this.eventBus = options.eventBus;
     this.toolExecutionMode = options.toolExecutionMode || "parallel";
@@ -257,6 +266,42 @@ export class Agent {
 
   getFilesChanged(): string[] {
     return Array.from(this.filesChanged);
+  }
+
+  getCwd(): string {
+    return this.cwd || process.cwd();
+  }
+
+  setCwd(newDir: string): string {
+    const resolved = path.resolve(this.cwd || process.cwd(), newDir);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new Error(`Directory does not exist: ${resolved}`);
+    }
+    this.cwd = resolved;
+    this.skillManager = new SkillManager(this.cwd);
+    this.workspaceTracker = new WorkspaceTracker(this.cwd);
+    this.snapshotManager = new SnapshotManager(this.cwd);
+    this.taskAnalyzer = new TaskAnalyzer({ workspaceDir: this.cwd });
+    if (this.verifier) {
+      this.verifier = new Verifier({ workspaceDir: this.cwd, config: this.verifier.getConfig() });
+    }
+    this.recoveryEngine = new RecoveryEngine({
+      workspaceDir: this.cwd,
+      snapshotManager: this.snapshotManager,
+      headless: this.headless,
+      rl: this.rl
+    });
+
+    let projectMemory: string | null = null;
+    try {
+      const agentMdPath = path.resolve(this.cwd, "AGENT.md");
+      if (fs.existsSync(agentMdPath)) {
+        projectMemory = fs.readFileSync(agentMdPath, "utf-8");
+      }
+    } catch {}
+    this.contextManager.setProjectMemory?.(projectMemory);
+    this.refreshToolsAndSystemPrompt();
+    return this.cwd;
   }
 
   getBudgetManager(): BudgetManager | undefined {
@@ -511,8 +556,11 @@ Strict Guidelines:
       policyEngine: this.policyEngine,
       snapshotManager: this.snapshotManager,
       budgetManager: this.budgetManager,
+      backgroundJobManager: this.backgroundJobManager,
       abortSignal: signal,
+      readFiles: this.readFiles,
       changedFiles: this.filesChanged,
+      preExistingDirtyFiles: this.preExistingDirtyFiles,
       agentId: this.agentId,
       parentAgentId: this.parentAgentId,
       delegationDepth: this.delegationDepth,
@@ -554,6 +602,9 @@ Strict Guidelines:
     }
 
     for (const absPath of touchedAbsPaths) {
+      if (tool.name !== "write_file" && tool.name !== "edit_file") {
+        invalidateFileRead(this.readFiles, absPath);
+      }
       const invalidatedCount = this.contextManager.invalidateStaleReads(absPath, baseDir);
       if (invalidatedCount > 0 && events.onStaleReadInvalidated) {
         events.onStaleReadInvalidated(absPath);
@@ -571,7 +622,8 @@ Strict Guidelines:
           autoConfirm: this.autoConfirm,
           headless: this.headless,
           profile: this.permissionProfile,
-          allowedTools: this.allowedTools
+          allowedTools: this.allowedTools,
+          allowedPaths: this.allowedPaths
         },
         this.rl
       );
@@ -612,6 +664,7 @@ Strict Guidelines:
   ): Promise<string> {
     this.isRunning = true;
     this.filesChanged.clear();
+    this.readFiles.clear();
     const runController = new AbortController();
     this.activeAbortController = runController;
 
@@ -675,6 +728,10 @@ Strict Guidelines:
     });
     try {
       this.workspaceTracker.captureBaseline();
+      const workspaceCwd = this.cwd || process.cwd();
+      this.preExistingDirtyFiles = isGitRepository(workspaceCwd)
+        ? getDirtyGitPaths(workspaceCwd)
+        : new Set();
       if (this.autoSnapshot) {
         try {
           await this.createSnapshot(`Task start: ${userInput.slice(0, 80)}`);

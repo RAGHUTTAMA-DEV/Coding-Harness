@@ -24,7 +24,7 @@ export interface ApprovalRecord {
   profile: PermissionProfile;
   risk: RiskLevel;
   reason?: string;
-  source: "policy" | "auto_confirm" | "user" | "headless_profile";
+  source: "policy" | "auto_confirm" | "user" | "user_session" | "headless_profile";
 }
 
 export interface GuardrailEvaluationResult {

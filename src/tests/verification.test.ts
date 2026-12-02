@@ -264,6 +264,23 @@ describe("Verification-Driven Completion Loop Subsystem (Spec §2, §4, §34)", 
             );
             expect(hasVerificationFeedback).toBe(true);
 
+            // Read the file first (read-before-edit requirement)
+            return {
+              role: "assistant",
+              content: "Let me inspect calc.ts first.",
+              tool_calls: [
+                {
+                  id: "read-1",
+                  function: {
+                    name: "read_file",
+                    arguments: JSON.stringify({
+                      path: path.join(tempDir, "calc.ts")
+                    })
+                  }
+                }
+              ]
+            };
+          } else if (turn === 3) {
             // Now agent fixes the file using edit_file
             return {
               role: "assistant",
@@ -283,7 +300,7 @@ describe("Verification-Driven Completion Loop Subsystem (Spec §2, §4, §34)", 
               ]
             };
           } else {
-            // Third turn: after edit tool execution, agent proposes completion again
+            // Fourth turn: after edit tool execution, agent proposes completion again
             return {
               role: "assistant",
               content: "I have fixed the calculation bug. Everything is ready."

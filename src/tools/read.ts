@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import { Tool, ToolContext } from "./types";
+import { computeContentHash, recordFileRead } from "./fileState";
 
 const MAX_UNTRUNCATED_LINES = 500;
 const MAX_OUTPUT_CHARS = 32_000;
@@ -66,6 +67,7 @@ export const readTool: Tool = {
       }
 
       if (stats.size === 0) {
+        recordFileRead(context, targetPath, stats, computeContentHash(""));
         return `File: ${args.path}\nLines: 0 of 0 (0 bytes)\n\n[File is empty]`;
       }
 
@@ -84,6 +86,9 @@ export const readTool: Tool = {
       if (isBinaryBuffer(buffer)) {
         return `Error: Binary file detected at '${args.path}' (${stats.size} bytes). Refusing to decode binary content as text.`;
       }
+
+      const contentHash = bytesTruncated ? undefined : computeContentHash(buffer);
+      recordFileRead(context, targetPath, stats, contentHash);
 
       const content = buffer.toString("utf-8");
       const lines = content.split(/\r?\n/);

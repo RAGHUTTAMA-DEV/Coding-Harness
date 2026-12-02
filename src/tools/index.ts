@@ -3,6 +3,7 @@ import { readTool } from "./read";
 import { writeTool } from "./write";
 import { editTool } from "./edit";
 import { bashTool } from "./bash";
+import { jobStatusTool, jobOutputTool, jobKillTool } from "./jobs";
 import { checkSyntaxTool } from "./checkSyntax";
 import { globTool } from "./glob";
 import { grepTool } from "./grep";
@@ -13,6 +14,7 @@ import {
   checkpointRollbackTool,
   checkpointListTool
 } from "./checkpoint";
+import { gitStatusTool, gitDiffTool, gitRollbackTool } from "./git";
 import { Tool } from "./types";
 
 export type { Tool };
@@ -24,6 +26,9 @@ export const builtInTools: Tool[] = [
   writeTool,
   editTool,
   bashTool,
+  jobStatusTool,
+  jobOutputTool,
+  jobKillTool,
   checkSyntaxTool,
   globTool,
   grepTool,
@@ -32,7 +37,10 @@ export const builtInTools: Tool[] = [
   subAgentTool,
   checkpointCreateTool,
   checkpointRollbackTool,
-  checkpointListTool
+  checkpointListTool,
+  gitStatusTool,
+  gitDiffTool,
+  gitRollbackTool
 ];
 
 export const tools: Tool[] = [...builtInTools];

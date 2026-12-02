@@ -2,7 +2,7 @@ import * as readline from "readline";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { applyEditContent } from "../tools/edit";
-import { computeDiff, formatDiff } from "../utils/diff";
+import { computeDiff, computeDiffStats, formatDiff } from "../utils/diff";
 
 // Policy Engine configurations
 const SAFE_COMMAND_PATTERNS: RegExp[] = [
@@ -79,6 +79,7 @@ export class PermissionGate {
 
     // 2. Diff Preview for write_file and edit_file
     let diffPreview = "";
+    let diffSummary = "";
     if (toolName === "write_file") {
       const filePath = args.path;
       const newContent = args.content || "";
@@ -90,6 +91,8 @@ export class PermissionGate {
         // File does not exist yet (creation diff)
       }
       const diffHunks = computeDiff(oldContent, newContent);
+      const stats = computeDiffStats(diffHunks);
+      diffSummary = `${filePath} (+${stats.added} / -${stats.removed})`;
       diffPreview = formatDiff(diffHunks);
     } else if (toolName === "edit_file") {
       const filePath = args.path;
@@ -100,6 +103,8 @@ export class PermissionGate {
         const editResult = applyEditContent(oldContent, args);
         if (editResult.success) {
           const diffHunks = computeDiff(oldContent, editResult.newContent);
+          const stats = computeDiffStats(diffHunks);
+          diffSummary = `${filePath} (+${stats.added} / -${stats.removed})`;
           diffPreview = formatDiff(diffHunks);
         } else {
           diffPreview = `\x1b[31mError generating preview: ${editResult.error}\x1b[0m`;
@@ -113,7 +118,13 @@ export class PermissionGate {
     
     // Highlight the request using clean ANSI escape sequences
     console.log(`\n\x1b[1m\x1b[33m⚠️  Permission Request\x1b[0m`);
+    if (args?.reason) {
+      console.log(`Change:    \x1b[36m${args.reason}\x1b[0m`);
+    }
     console.log(`Tool:      \x1b[1m\x1b[36m${toolName}\x1b[0m`);
+    if (diffSummary) {
+      console.log(`File:      \x1b[1m${diffSummary}\x1b[0m`);
+    }
     console.log(`Arguments: \x1b[90m${formattedArgs.split("\n").join("\n           ")}\x1b[0m`);
 
     if (diffPreview) {

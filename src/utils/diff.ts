@@ -3,6 +3,24 @@ export interface DiffHunk {
   content: string;
 }
 
+export interface DiffStats {
+  added: number;
+  removed: number;
+  unchanged: number;
+}
+
+export function computeDiffStats(diff: DiffHunk[]): DiffStats {
+  let added = 0;
+  let removed = 0;
+  let unchanged = 0;
+  for (const hunk of diff) {
+    if (hunk.type === "added") added++;
+    else if (hunk.type === "removed") removed++;
+    else unchanged++;
+  }
+  return { added, removed, unchanged };
+}
+
 /**
  * Computes a line-by-line diff between two strings using the Longest Common Subsequence (LCS) algorithm.
  */

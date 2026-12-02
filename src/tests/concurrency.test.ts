@@ -90,4 +90,23 @@ describe("Concurrent workspace isolation", () => {
     expect(agentA.getFilesChanged()).toEqual(["output.txt"]);
     expect(agentB.getFilesChanged()).toEqual(["output.txt"]);
   });
+
+  test("Agent.setCwd() switches workspace directory without mutating process.cwd()", async () => {
+    const agent = new Agent({
+      client: {
+        async chatStream() {
+          return { role: "assistant", content: "ok" };
+        }
+      },
+      cwd: wsA,
+      headless: true,
+      enableVerification: false
+    });
+
+    expect(agent.getCwd()).toBe(path.resolve(wsA));
+    const switched = agent.setCwd(wsB);
+    expect(switched).toBe(path.resolve(wsB));
+    expect(agent.getCwd()).toBe(path.resolve(wsB));
+    expect(process.cwd()).toBe(originalCwd);
+  });
 });

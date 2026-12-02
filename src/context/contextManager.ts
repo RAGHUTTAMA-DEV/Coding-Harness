@@ -49,6 +49,10 @@ export class ContextManager {
     this.systemPrompt = prompt;
   }
 
+  setProjectMemory(memory: string | null) {
+    this.projectMemory = memory;
+  }
+
   /**
    * Adds a user or assistant/tool message to the history.
    */

@@ -14,13 +14,14 @@ import { CommandPolicy } from "./commandPolicy";
 import { SecretScanner } from "./secretScanner";
 import { ResourcePolicy } from "./resourcePolicy";
 import { NetworkPolicy } from "./networkPolicy";
-import { computeDiff, formatDiff } from "../utils/diff";
+import { computeDiff, computeDiffStats, formatDiff } from "../utils/diff";
 import { applyEditContent } from "../tools/edit";
 
 export class PolicyEngine {
   public static readonly POLICY_VERSION = "2.0.0";
   private policies: GuardrailPolicy[] = [];
   private approvalHistory: ApprovalRecord[] = [];
+  private sessionApprovals: Set<string> = new Set();
   private defaultProfile: PermissionProfile;
 
   constructor(customPolicies?: GuardrailPolicy[], defaultProfile: PermissionProfile = "workspace-write") {
@@ -40,6 +41,18 @@ export class PolicyEngine {
 
   getApprovalHistory(): ApprovalRecord[] {
     return [...this.approvalHistory];
+  }
+
+  isSessionApproved(toolName: string): boolean {
+    return this.sessionApprovals.has(toolName);
+  }
+
+  grantSessionApproval(toolName: string): void {
+    this.sessionApprovals.add(toolName);
+  }
+
+  clearSessionApprovals(): void {
+    this.sessionApprovals.clear();
   }
 
   private recordApproval(
@@ -103,6 +116,8 @@ export class PolicyEngine {
       "write_file",
       "edit_file",
       "run_command",
+      "job_kill",
+      "git_rollback",
       "todo_write",
       "rollback_checkpoint"
     ]);
@@ -214,6 +229,22 @@ export class PolicyEngine {
       return true;
     }
 
+    if (
+      this.sessionApprovals.has(toolName) &&
+      evaluation.risk !== "CRITICAL" &&
+      !(profile === "untrusted" && evaluation.risk === "HIGH")
+    ) {
+      this.recordApproval(
+        toolName,
+        evaluation,
+        true,
+        profile,
+        "user_session",
+        evaluation.reason || `Approved for session (${toolName})`
+      );
+      return true;
+    }
+
     if (context.headless) {
       const reason = `Headless profile '${profile}' does not auto-approve ${evaluation.risk}-risk '${toolName}'.`;
       console.error(`\x1b[31m✖ ${reason}\x1b[0m`);
@@ -223,6 +254,7 @@ export class PolicyEngine {
 
     // Interactive prompt for user confirmation
     let diffPreview = "";
+    let diffSummary = "";
     if (toolName === "write_file" && args.path) {
       try {
         const fullPath = path.resolve(context.workspaceDir, args.path);
@@ -233,6 +265,8 @@ export class PolicyEngine {
           // File does not exist yet
         }
         const hunks = computeDiff(oldContent, args.content || "");
+        const stats = computeDiffStats(hunks);
+        diffSummary = `${args.path} (+${stats.added} / -${stats.removed})`;
         diffPreview = formatDiff(hunks);
       } catch {
         // Ignore diff error
@@ -244,7 +278,11 @@ export class PolicyEngine {
         const editResult = applyEditContent(oldContent, args);
         if (editResult.success) {
           const hunks = computeDiff(oldContent, editResult.newContent);
+          const stats = computeDiffStats(hunks);
+          diffSummary = `${args.path} (+${stats.added} / -${stats.removed})`;
           diffPreview = formatDiff(hunks);
+        } else {
+          diffPreview = `\x1b[31mError generating preview: ${editResult.error}\x1b[0m`;
         }
       } catch {
         // Ignore diff error
@@ -253,23 +291,42 @@ export class PolicyEngine {
 
     console.log(`\n\x1b[1m\x1b[33m⚠️  Guardrail Authorization Request [${evaluation.risk} Risk]\x1b[0m`);
     if (evaluation.reason) {
-      console.log(`Reason:    \x1b[33m${evaluation.reason}\x1b[0m`);
+      console.log(`Policy:    \x1b[33m${evaluation.reason}\x1b[0m`);
+    }
+    if (args?.reason) {
+      console.log(`Change:    \x1b[36m${args.reason}\x1b[0m`);
     }
     console.log(`Tool:      \x1b[1m\x1b[36m${toolName}\x1b[0m`);
+    if (diffSummary) {
+      console.log(`File:      \x1b[1m${diffSummary}\x1b[0m`);
+    }
     console.log(`Arguments: \x1b[90m${JSON.stringify(args, null, 2)}\x1b[0m`);
 
     if (diffPreview) {
       console.log(`\n\x1b[1m\x1b[36m--- Diff Preview ---\x1b[0m\n${diffPreview}\n\x1b[1m\x1b[36m--------------------\x1b[0m\n`);
     }
 
-    const promptText = `\x1b[1mAuthorize this action? [y/N]: \x1b[0m`;
+    const allowSessionOption = evaluation.risk !== "CRITICAL";
+    const promptText = allowSessionOption
+      ? `\x1b[1mAuthorize this action? [y]es / [n]o / [s]ession: \x1b[0m`
+      : `\x1b[1mAuthorize this action? [y/N]: \x1b[0m`;
+
+    const handleAnswer = (answer: string): boolean => {
+      const normalized = answer.trim().toLowerCase();
+      if (allowSessionOption && (normalized === "s" || normalized === "session" || normalized === "a")) {
+        this.sessionApprovals.add(toolName);
+        this.recordApproval(toolName, evaluation, true, profile, "user_session");
+        return true;
+      }
+      const ok = normalized === "y" || normalized === "yes";
+      this.recordApproval(toolName, evaluation, ok, profile, "user");
+      return ok;
+    };
 
     return new Promise((resolve) => {
       if (rl) {
         rl.question(promptText, (answer) => {
-          const ok = answer.trim().toLowerCase() === "y";
-          this.recordApproval(toolName, evaluation, ok, profile, "user");
-          resolve(ok);
+          resolve(handleAnswer(answer));
         });
       } else {
         const tempRl = readline.createInterface({
@@ -278,9 +335,7 @@ export class PolicyEngine {
         });
         tempRl.question(promptText, (answer) => {
           tempRl.close();
-          const ok = answer.trim().toLowerCase() === "y";
-          this.recordApproval(toolName, evaluation, ok, profile, "user");
-          resolve(ok);
+          resolve(handleAnswer(answer));
         });
       }
     });

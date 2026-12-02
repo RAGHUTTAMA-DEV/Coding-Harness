@@ -3,6 +3,7 @@ import type { PolicyEngine } from "../guardrails/policyEngine";
 import type { SnapshotManager } from "../snapshots";
 import type { BudgetManager } from "../runtime/budgetManager";
 import type { ExecutionBackend } from "../sandbox/executionBackend";
+import type { BackgroundJobManager } from "../runtime/backgroundJobs";
 
 export interface SubAgentLifecycleEvent {
   type: "started" | "completed" | "failed" | "budget_exhausted";
@@ -16,6 +17,8 @@ export interface FileReadState {
   path: string;
   readAt: number;
   mtimeMs?: number;
+  size?: number;
+  contentHash?: string;
 }
 
 export interface ToolExecutionContext {
@@ -26,9 +29,11 @@ export interface ToolExecutionContext {
   snapshotManager?: SnapshotManager;
   budgetManager?: BudgetManager;
   executionBackend?: ExecutionBackend;
+  backgroundJobManager?: BackgroundJobManager;
   abortSignal?: AbortSignal;
   readFiles?: Map<string, FileReadState>;
   changedFiles?: Set<string>;
+  preExistingDirtyFiles?: Set<string>;
   emitEvent?: (event: Record<string, any>) => void;
   agentId: string;
   parentAgentId?: string;

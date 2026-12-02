@@ -1,5 +1,6 @@
 import * as readline from "readline";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { GeminiClient, OllamaClient } from "../client";
 import { Agent } from "../agent";
@@ -89,7 +90,7 @@ function printHeaderBanner(activeModelLabel: string) {
 
   console.log(bottomBorder);
   console.log();
-  console.log(`  ${dim}exit    clear    /models    /mode    /session    /skill    /snapshot    @file/@dir${reset}`);
+  console.log(`  ${dim}exit    clear    /cd    /pwd    /models    /mode    /session    /skill    /snapshot    @file/@dir${reset}`);
   console.log();
   console.log(`  ${gold}◆ System${reset}       ${dim}loading system prompt and memory${reset}`);
   console.log(`  ${gold}◆ Ready${reset}        ${dim}agent online${reset}`);
@@ -206,12 +207,50 @@ function loadEnvFile(filePath: string) {
   }
 }
 
-async function main() {
+export async function startRepl(initialArgs: string[] = process.argv.slice(2)) {
   const modelName = "qwen3:14b";
   const ollamaUrl = "http://127.0.0.1:11434/api/chat";
+  const harnessRoot = path.resolve(import.meta.dir, "../..");
 
-  loadEnvFile(path.resolve(process.cwd(), "src", ".env"));
-  loadEnvFile(path.resolve(process.cwd(), ".env"));
+  const cliArgs = initialArgs;
+  let workspaceDir = process.cwd();
+  let autoConfirm = false;
+  let permissionProfile: "read-only" | "workspace-write" | "trusted" | "untrusted" = "workspace-write";
+  const allowedPaths: string[] = [];
+
+  for (let i = 0; i < cliArgs.length; i++) {
+    const arg = cliArgs[i];
+    if (arg === "--allowall" || arg === "--allowall:true" || arg === "--allow-all" || arg === "--yes" || arg === "-y") {
+      autoConfirm = true;
+      permissionProfile = "trusted";
+    } else if (arg.startsWith("--profile=")) {
+      const p = arg.slice("--profile=".length) as any;
+      if (["read-only", "workspace-write", "trusted", "untrusted"].includes(p)) {
+        permissionProfile = p;
+      }
+    } else if (arg === "--profile" && cliArgs[i + 1]) {
+      const p = cliArgs[++i] as any;
+      if (["read-only", "workspace-write", "trusted", "untrusted"].includes(p)) {
+        permissionProfile = p;
+      }
+    } else if (arg.startsWith("--allow-path=")) {
+      allowedPaths.push(path.resolve(arg.slice("--allow-path=".length)));
+    } else if (arg === "--allow-path" && cliArgs[i + 1]) {
+      allowedPaths.push(path.resolve(cliArgs[++i]));
+    } else if (arg.startsWith("--cwd=")) {
+      workspaceDir = path.resolve(arg.slice("--cwd=".length));
+    } else if (arg === "--cwd" && cliArgs[i + 1]) {
+      workspaceDir = path.resolve(cliArgs[++i]);
+    } else if (!arg.startsWith("-") && fs.existsSync(path.resolve(arg)) && fs.statSync(path.resolve(arg)).isDirectory()) {
+      workspaceDir = path.resolve(arg);
+    }
+  }
+
+  // Load .env from target workspace first, then fallback to harness install root
+  loadEnvFile(path.resolve(workspaceDir, "src", ".env"));
+  loadEnvFile(path.resolve(workspaceDir, ".env"));
+  loadEnvFile(path.resolve(harnessRoot, "src", ".env"));
+  loadEnvFile(path.resolve(harnessRoot, ".env"));
 
   const availableModels: ModelChoice[] = [
     {
@@ -254,8 +293,12 @@ async function main() {
 
   let activeModelLabel = availableModels[0].label;
   try {
-    const savedModelPath = path.resolve(process.cwd(), ".sessions", "active_model.txt");
-    if (fs.existsSync(savedModelPath)) {
+    const modelCandidates = [
+      path.resolve(workspaceDir, ".sessions", "active_model.txt"),
+      path.resolve(harnessRoot, ".sessions", "active_model.txt")
+    ];
+    const savedModelPath = modelCandidates.find((p) => fs.existsSync(p));
+    if (savedModelPath) {
       const savedLabel = fs.readFileSync(savedModelPath, "utf-8").trim();
       const matched = availableModels.find((m) => m.label === savedLabel);
       if (matched) {
@@ -265,18 +308,24 @@ async function main() {
   } catch (e) { }
   let activeClient = availableModels.find((m) => m.label === activeModelLabel)!.buildClient();
 
-  // 1. Auto-discover and connect configured MCP servers (e.g. DuckDuckGo)
-  const mcpConfigPath = path.resolve(process.cwd(), ".mcp.json");
+  // 1. Auto-discover and connect configured MCP servers (workspace first, fallback to harness root)
+  const mcpCandidates = [
+    path.resolve(workspaceDir, ".mcp.json"),
+    path.resolve(harnessRoot, ".mcp.json")
+  ];
+  const mcpConfigPath = mcpCandidates.find((p) => fs.existsSync(p)) || mcpCandidates[0];
   const mcpRegistry = new McpServerRegistry([], mcpConfigPath);
   mcpRegistry.loadFromFile();
 
-  const policyEngine = new PolicyEngine();
+  const policyEngine = new PolicyEngine(undefined, permissionProfile);
   const mcpManager = new McpManager({
     registry: mcpRegistry,
     policyEngine,
     getGuardrailContext: () => ({
-      workspaceDir: process.cwd(),
-      autoConfirm: false
+      workspaceDir,
+      autoConfirm,
+      profile: permissionProfile,
+      allowedPaths
     })
   });
 
@@ -317,10 +366,12 @@ async function main() {
     console.log(`  \x1b[90mContinuing anyway...\x1b[0m\n`);
   }
 
-  const skillManager = new SkillManager(process.cwd());
-  const mentionResolver = new MentionResolver(process.cwd(), skillManager);
+  let skillManager = new SkillManager(workspaceDir);
+  let mentionResolver = new MentionResolver(workspaceDir, skillManager);
 
   const slashCommands = [
+    "/cd",
+    "/pwd",
     "/models",
     "/mode",
     "/session",
@@ -372,12 +423,18 @@ async function main() {
 
   const agent = new Agent({
     client: activeClient,
+    cwd: workspaceDir,
     rl,
     tokenThreshold: 8000,
+    autoConfirm,
+    permissionProfile,
+    allowedPaths,
     policyEngine,
     mcpManager,
     skillManager
   });
+
+  console.log(`  \x1b[90mWorkspace: ${workspaceDir}  ·  Profile: ${permissionProfile}${autoConfirm ? " (auto-confirm)" : ""}\x1b[0m\n`);
 
   let currentSessionId = `session_${Date.now()}`;
   const latestSessionId = await SessionStore.getLatestSessionId();
@@ -467,6 +524,39 @@ async function main() {
         await SessionStore.deleteSession(currentSessionId);
         currentSessionId = `session_${Date.now()}`;
         console.log("  \x1b[38;5;220m◆ Ready\x1b[0m        \x1b[90mConversation history cleared\x1b[0m\n");
+        promptUser();
+        return;
+      }
+
+      if (trimmed.toLowerCase() === "/pwd") {
+        console.log(`  \x1b[38;5;220m◆ Workspace\x1b[0m   \x1b[36m${workspaceDir}\x1b[0m\n`);
+        promptUser();
+        return;
+      }
+
+      if (trimmed.toLowerCase().startsWith("/cd")) {
+        const rawTarget = trimmed.slice(3).trim();
+        if (!rawTarget) {
+          console.log(`  \x1b[38;5;220m◆ Workspace\x1b[0m   \x1b[36m${workspaceDir}\x1b[0m`);
+          console.log(`  \x1b[90mUsage: /cd <directory>  (supports relative paths, absolute paths, or ~)\x1b[0m\n`);
+        } else {
+          const expanded =
+            rawTarget === "~"
+              ? os.homedir()
+              : rawTarget.startsWith("~/") || rawTarget.startsWith("~\\")
+              ? path.join(os.homedir(), rawTarget.slice(2))
+              : rawTarget;
+          const nextDir = path.resolve(workspaceDir, expanded);
+          try {
+            const resolved = agent.setCwd(nextDir);
+            workspaceDir = resolved;
+            skillManager = agent.getSkillManager();
+            mentionResolver = new MentionResolver(workspaceDir, skillManager);
+            console.log(`  \x1b[38;5;220m◆ Workspace\x1b[0m   \x1b[32m→ ${workspaceDir}\x1b[0m\n`);
+          } catch (err: any) {
+            console.log(`  \x1b[31m✖ Cannot change directory: ${err.message}\x1b[0m\n`);
+          }
+        }
         promptUser();
         return;
       }
@@ -838,7 +928,9 @@ async function main() {
   promptUser();
 }
 
-main().catch((err) => {
-  console.error("Fatal error:", err);
-  process.exit(1);
-});
+if (import.meta.main) {
+  startRepl().catch((err) => {
+    console.error("Fatal error:", err);
+    process.exit(1);
+  });
+}

@@ -6,6 +6,7 @@ import { getToolByName, getToolDefinitions, setActiveClient, tools } from "./too
 import { PermissionGate } from "./permissions/permissionGate";
 import { ContextManager } from "./context/contextManager";
 import { PolicyEngine } from "./guardrails/policyEngine";
+import { ApprovalRequest } from "./guardrails/types";
 import { McpManager } from "./mcp/manager";
 import { Tool } from "./tools/types";
 import { SnapshotManager, SnapshotMetadata, CheckpointMetadata, CheckpointReason, RollbackResult } from "./snapshots";
@@ -38,6 +39,8 @@ export class Agent {
   private mcpManager?: McpManager;
   private snapshotManager: SnapshotManager;
   private autoSnapshot: boolean = false;
+  private silent: boolean = false;
+  private onApprovalRequest?: (request: ApprovalRequest) => Promise<boolean>;
 
   constructor(options: {
     client: ChatModelClient;
@@ -54,6 +57,8 @@ export class Agent {
     mcpManager?: McpManager;
     snapshotManager?: SnapshotManager;
     autoSnapshot?: boolean;
+    silent?: boolean;
+    onApprovalRequest?: (request: ApprovalRequest) => Promise<boolean>;
   }) {
     this.client = options.client;
     this.rl = options.rl;
@@ -65,6 +70,8 @@ export class Agent {
     this.policyEngine = options.policyEngine;
     this.mcpManager = options.mcpManager;
     this.autoSnapshot = options.autoSnapshot || false;
+    this.silent = options.silent || false;
+    this.onApprovalRequest = options.onApprovalRequest;
 
     if (this.mcpManager) {
       this.mcpManager.registerToolsWithHarness();
@@ -250,6 +257,22 @@ Strict Guidelines:
     }));
   }
 
+  public setApprovalHandler(handler?: (request: ApprovalRequest) => Promise<boolean>): void {
+    this.onApprovalRequest = handler;
+  }
+
+  public getClient(): ChatModelClient {
+    return this.client;
+  }
+
+  public getPolicyEngine(): PolicyEngine | undefined {
+    return this.policyEngine;
+  }
+
+  public getMcpManager(): McpManager | undefined {
+    return this.mcpManager;
+  }
+
   private async checkToolPermission(tool: Tool, toolArgs: any): Promise<boolean> {
     if (this.policyEngine) {
       return await this.policyEngine.checkPermission(
@@ -257,7 +280,9 @@ Strict Guidelines:
         toolArgs,
         {
           workspaceDir: this.cwd || process.cwd(),
-          autoConfirm: this.autoConfirm
+          autoConfirm: this.autoConfirm,
+          silent: this.silent,
+          onApprovalRequest: this.onApprovalRequest
         },
         this.rl
       );

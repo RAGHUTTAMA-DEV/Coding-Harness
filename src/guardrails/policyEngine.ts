@@ -100,14 +100,16 @@ export class PolicyEngine {
 
     // 1. Strict DENY
     if (evaluation.decision === "DENY") {
-      console.error(`\n\x1b[1m\x1b[31m✖ Guardrail Blocked (${evaluation.violatingPolicy || "PolicyEngine"}):\x1b[0m`);
-      console.error(`\x1b[31m${evaluation.reason || "Action violates security policies."}\x1b[0m\n`);
+      if (!context.silent) {
+        console.error(`\n\x1b[1m\x1b[31m✖ Guardrail Blocked (${evaluation.violatingPolicy || "PolicyEngine"}):\x1b[0m`);
+        console.error(`\x1b[31m${evaluation.reason || "Action violates security policies."}\x1b[0m\n`);
+      }
       return false;
     }
 
     // 2. Auto-approved ALLOW
     if (evaluation.decision === "ALLOW") {
-      if (toolName === "run_command" && args.command) {
+      if (!context.silent && toolName === "run_command" && args.command) {
         console.error(`\x1b[90m✔ Guardrail Auto-Approve: ${args.command}\x1b[0m`);
       }
       return true;
@@ -115,7 +117,7 @@ export class PolicyEngine {
 
     // 3. ASK decision
     if (context.autoConfirm) {
-      if (toolName === "run_command" && args.command) {
+      if (!context.silent && toolName === "run_command" && args.command) {
         console.error(`\x1b[33m✔ Guardrail Auto-Confirm (${evaluation.risk} Risk): ${args.command}\x1b[0m`);
       }
       return true;
@@ -149,6 +151,18 @@ export class PolicyEngine {
       } catch {
         // Ignore diff error
       }
+    }
+
+    if (context.onApprovalRequest) {
+      return await context.onApprovalRequest({
+        toolName,
+        args,
+        risk: evaluation.risk,
+        reason: evaluation.reason,
+        violatingPolicy: evaluation.violatingPolicy,
+        workspaceDir: context.workspaceDir,
+        diffPreview: diffPreview || undefined
+      });
     }
 
     console.log(`\n\x1b[1m\x1b[33m⚠️  Guardrail Authorization Request [${evaluation.risk} Risk]\x1b[0m`);

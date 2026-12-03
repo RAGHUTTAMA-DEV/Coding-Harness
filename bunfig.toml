@@ -1,0 +1,4 @@
+preload = ["./node_modules/@opentui/solid/scripts/preload.js"]
+
+[test]
+preload = ["./node_modules/@opentui/solid/scripts/preload.js"]

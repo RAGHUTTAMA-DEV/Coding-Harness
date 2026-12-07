@@ -25,7 +25,11 @@ export type OverlayKind =
   | "agents"
   | "approval"
   | "confirm"
-  | "status";
+  | "status"
+  | "diff"
+  | "mcp"
+  | "theme"
+  | "debug";
 
 export type RuntimeUiEvent =
   | { type: "run.started"; runId: string; sessionId: string }
@@ -36,6 +40,7 @@ export type RuntimeUiEvent =
       callId: string;
       name: string;
       summary?: string;
+      argsSummary?: string;
       filePath?: string;
     }
   | {
@@ -79,6 +84,7 @@ export interface ToolActivityItem {
   runId: string;
   name: string;
   summary: string;
+  argsSummary?: string;
   state: ToolExecutionState;
   startedAt: number;
   durationMs?: number;

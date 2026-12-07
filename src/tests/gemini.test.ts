@@ -116,5 +116,46 @@ describe("GeminiClient thought_signature handling", () => {
     expect(declaration.parameters.properties.owner.type).toBe("string");
     expect(declaration.parameters.properties.path.nullable).toBe(true);
   });
+
+  test("groups consecutive tool responses into one user turn and converts orphaned tool messages", async () => {
+    const client = new GeminiClient({ apiKey: "test-api-key" });
+    let capturedRequestBody: any = null;
+    global.fetch = (async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      capturedRequestBody = JSON.parse(init?.body as string);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "OK" }], role: "model" } }]
+        }),
+        { status: 200 }
+      );
+    }) as any;
+
+    const messages: Message[] = [
+      // Orphaned tool result without preceding functionCall
+      { role: "tool", name: "run_command", tool_call_id: "orphan", content: "old output" },
+      { role: "user", content: "Check files" },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          { id: "c1", function: { name: "read_file", arguments: { path: "a.ts" } } },
+          { id: "c2", function: { name: "read_file", arguments: { path: "b.ts" } } }
+        ]
+      },
+      { role: "tool", name: "read_file", tool_call_id: "c1", content: "a" },
+      { role: "tool", name: "read_file", tool_call_id: "c2", content: "b" }
+    ];
+
+    await client.chatStream(messages, [], () => {});
+    const contents = capturedRequestBody.contents;
+    // Orphaned tool result becomes plain text, not functionResponse
+    expect(contents[0].parts[0].functionResponse).toBeUndefined();
+    expect(contents[0].parts[0].text).toContain("old output");
+    // Parallel tool responses are grouped into a single user turn
+    expect(contents[3].role).toBe("user");
+    expect(contents[3].parts.length).toBe(2);
+    expect(contents[3].parts[0].functionResponse.name).toBe("read_file");
+    expect(contents[3].parts[1].functionResponse.name).toBe("read_file");
+  });
 });
 

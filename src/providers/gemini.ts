@@ -129,26 +129,51 @@ export class GeminiClient implements ChatModelClient {
         }
       : undefined;
 
-    const contents = nonSystemMessages.map(message => {
+    const contents: Array<{ role: string; parts: any[] }> = [];
+
+    for (const message of nonSystemMessages) {
       if (message.role === "tool") {
-        return {
-          role: "user",
-          parts: [
-            {
-              functionResponse: {
-                name: message.name || "tool",
-                response: { content: message.content }
-              }
-            }
-          ]
+        const frPart: GeminiPart = {
+          functionResponse: {
+            name: message.name || "tool",
+            response: { content: message.content }
+          }
         };
+
+        const prev = contents[contents.length - 1];
+        const prevIsFunctionCallModel =
+          prev &&
+          prev.role === "model" &&
+          prev.parts.some((p: any) => Boolean(p?.functionCall));
+        const prevIsFunctionResponseUser =
+          prev &&
+          prev.role === "user" &&
+          prev.parts.some((p: any) => Boolean(p?.functionResponse));
+
+        if (prevIsFunctionResponseUser) {
+          // Merge consecutive tool responses into a single user turn
+          prev.parts.push(frPart);
+        } else if (prevIsFunctionCallModel) {
+          contents.push({
+            role: "user",
+            parts: [frPart]
+          });
+        } else {
+          // Orphaned tool message without a preceding functionCall turn: send as plain text
+          contents.push({
+            role: "user",
+            parts: [{ text: `[Tool output (${message.name || "tool"})]: ${message.content}` }]
+          });
+        }
+        continue;
       }
 
       if (message.role === "assistant" && message.raw_parts && message.raw_parts.length > 0) {
-        return {
+        contents.push({
           role: "model",
           parts: message.raw_parts
-        };
+        });
+        continue;
       }
 
       const parts: GeminiPart[] = [];
@@ -179,11 +204,15 @@ export class GeminiClient implements ChatModelClient {
         parts.push({ thought_signature: message.thought_signature });
       }
 
-      return {
+      if (parts.length === 0) {
+        parts.push({ text: "" });
+      }
+
+      contents.push({
         role: message.role === "assistant" ? "model" : "user",
         parts
-      };
-    });
+      });
+    }
 
     return { systemInstruction, contents };
   }

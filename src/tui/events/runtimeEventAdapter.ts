@@ -64,12 +64,18 @@ export class RuntimeEventAdapter {
         const callId = toolCall.id || `call_${runId}_${++this.callCounter}`;
         this.activeCalls.set(toolCall, { callId, startedAt: Date.now() });
         const { summary, filePath } = summarizeToolCall(toolCall);
+        const rawArgsStr =
+          typeof toolCall.function?.arguments === "string"
+            ? toolCall.function.arguments
+            : JSON.stringify(toolCall.function?.arguments || {});
+        const argsSummary = sanitizeTerminalText(rawArgsStr, 200);
         this.emit({
           type: "tool.started",
           runId,
           callId,
           name: toolCall.function?.name || "unknown",
           summary,
+          argsSummary,
           filePath
         });
       },

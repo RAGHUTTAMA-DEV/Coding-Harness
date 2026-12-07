@@ -1,3 +1,4 @@
+import { Show } from "solid-js";
 import { ToolActivityItem } from "../events/uiEvents";
 import { ThemeTokens } from "../theme/tokens";
 
@@ -35,6 +36,12 @@ export function ToolActivity(props: ToolActivityProps) {
     return badge().label;
   };
 
+  const expanded = () =>
+    props.showDetails ||
+    Boolean(props.item.expanded) ||
+    props.item.state === "failed" ||
+    props.item.state === "denied";
+
   return (
     <box flexDirection="column" paddingLeft={2} paddingRight={1} marginBottom={0}>
       <box flexDirection="row" justifyContent="space-between" gap={2}>
@@ -45,14 +52,26 @@ export function ToolActivity(props: ToolActivityProps) {
         </box>
         <text fg={props.theme.textMuted}>{durationLabel()}</text>
       </box>
-      {(props.showDetails || props.item.state === "failed" || props.item.state === "denied") &&
-        props.item.outputPreview && (
-          <box paddingLeft={2}>
-            <text fg={props.item.state === "failed" ? props.theme.error : props.theme.textMuted}>
+      <Show when={expanded()}>
+        <box flexDirection="column" paddingLeft={2}>
+          <Show when={props.showDetails && props.item.argsSummary}>
+            <text fg={props.theme.textMuted}>args: {props.item.argsSummary}</text>
+          </Show>
+          <Show when={props.item.outputPreview}>
+            <text
+              fg={
+                props.item.state === "failed"
+                  ? props.theme.error
+                  : props.item.state === "denied"
+                  ? props.theme.warning
+                  : props.theme.textMuted
+              }
+            >
               {props.item.outputPreview}
             </text>
-          </box>
-        )}
+          </Show>
+        </box>
+      </Show>
     </box>
   );
 }

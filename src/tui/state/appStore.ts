@@ -14,6 +14,17 @@ export interface TokenUsageState {
   limit: number;
 }
 
+export interface SessionTabState {
+  id: string;
+  sessionId: string;
+  title: string;
+  messages: ConversationMessage[];
+  toolActivities: ToolActivityItem[];
+  composerDraft: string;
+  scrollPosition: number;
+  agentHistory: any[];
+}
+
 export interface AppState {
   activeOverlay: OverlayKind;
   activeSessionId: string;
@@ -30,6 +41,10 @@ export interface AppState {
   scrollPosition: number;
   theme: string;
   showToolDetails: boolean;
+  sidebarVisible: boolean;
+  tabs: SessionTabState[];
+  activeTabId: string;
+  closedTabs: SessionTabState[];
   pendingApproval: PendingApproval | null;
   pendingConfirmation: PendingConfirmation | null;
   tokenUsage: TokenUsageState;
@@ -65,6 +80,21 @@ export function createAppStore(options: InitialAppStateOptions) {
     scrollPosition: 0,
     theme: options.theme || "dark",
     showToolDetails: false,
+    sidebarVisible: true,
+    tabs: [
+      {
+        id: "tab_1",
+        sessionId: options.activeSessionId,
+        title: "Session 1",
+        messages: [],
+        toolActivities: [],
+        composerDraft: "",
+        scrollPosition: 0,
+        agentHistory: []
+      }
+    ],
+    activeTabId: "tab_1",
+    closedTabs: [],
     pendingApproval: null,
     pendingConfirmation: null,
     tokenUsage: {
@@ -102,8 +132,116 @@ export function createAppStore(options: InitialAppStateOptions) {
       setState("scrollPosition", Math.max(0, pos));
     },
 
+    setTheme(themeName: string) {
+      setState("theme", themeName);
+    },
+
+    setWorkspace(workspace: string) {
+      setState("activeWorkspace", workspace);
+    },
+
+    clearVisibleMessages() {
+      setState(
+        produce((draft) => {
+          draft.messages = [];
+          draft.toolActivities = [];
+          draft.scrollPosition = 0;
+        })
+      );
+    },
+
+    setToolCount(count: number) {
+      setState("toolCount", count);
+    },
+
     toggleToolDetails() {
       setState("showToolDetails", (prev) => !prev);
+    },
+
+    toggleSidebar() {
+      setState("sidebarVisible", (prev) => !prev);
+    },
+
+    syncActiveTabSnapshot(agentHistory: any[]) {
+      setState(
+        produce((draft) => {
+          const tab = draft.tabs.find((t) => t.id === draft.activeTabId);
+          if (tab) {
+            tab.sessionId = draft.activeSessionId;
+            tab.messages = [...draft.messages];
+            tab.toolActivities = [...draft.toolActivities];
+            tab.composerDraft = draft.composerDraft;
+            tab.scrollPosition = draft.scrollPosition;
+            tab.agentHistory = [...agentHistory];
+            const firstUser = draft.messages.find((m) => m.role === "user");
+            if (firstUser) {
+              tab.title = firstUser.content.slice(0, 20);
+            }
+          }
+        })
+      );
+    },
+
+    activateTab(tabId: string) {
+      setState(
+        produce((draft) => {
+          const target = draft.tabs.find((t) => t.id === tabId);
+          if (!target) return;
+          draft.activeTabId = target.id;
+          draft.activeSessionId = target.sessionId;
+          draft.messages = [...target.messages];
+          draft.toolActivities = [...target.toolActivities];
+          draft.composerDraft = target.composerDraft;
+          draft.scrollPosition = target.scrollPosition;
+        })
+      );
+    },
+
+    addTab(tab: SessionTabState) {
+      setState(
+        produce((draft) => {
+          draft.tabs.push(tab);
+          draft.activeTabId = tab.id;
+          draft.activeSessionId = tab.sessionId;
+          draft.messages = [...tab.messages];
+          draft.toolActivities = [...tab.toolActivities];
+          draft.composerDraft = tab.composerDraft;
+          draft.scrollPosition = tab.scrollPosition;
+        })
+      );
+    },
+
+    removeTab(tabId: string): SessionTabState | undefined {
+      let removed: SessionTabState | undefined;
+      setState(
+        produce((draft) => {
+          const idx = draft.tabs.findIndex((t) => t.id === tabId);
+          if (idx === -1 || draft.tabs.length <= 1) return;
+          removed = draft.tabs[idx];
+          draft.closedTabs.push(removed);
+          draft.tabs.splice(idx, 1);
+          if (draft.activeTabId === tabId) {
+            const next = draft.tabs[Math.max(0, idx - 1)];
+            draft.activeTabId = next.id;
+            draft.activeSessionId = next.sessionId;
+            draft.messages = [...next.messages];
+            draft.toolActivities = [...next.toolActivities];
+            draft.composerDraft = next.composerDraft;
+            draft.scrollPosition = next.scrollPosition;
+          }
+        })
+      );
+      return removed;
+    },
+
+    popClosedTab(): SessionTabState | undefined {
+      let popped: SessionTabState | undefined;
+      setState(
+        produce((draft) => {
+          popped = draft.closedTabs.pop();
+        })
+      );
+      return popped;
     },
 
     setTerminalTooSmall(tooSmall: boolean) {
@@ -226,6 +364,7 @@ export function createAppStore(options: InitialAppStateOptions) {
                 runId: event.runId,
                 name: event.name,
                 summary: event.summary || event.name,
+                argsSummary: event.argsSummary,
                 state: "running",
                 startedAt: Date.now(),
                 filePath: event.filePath

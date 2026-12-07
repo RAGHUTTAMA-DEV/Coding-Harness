@@ -282,6 +282,23 @@ Strict Guidelines:
     return this.mcpManager;
   }
 
+  public getCwd(): string {
+    return this.cwd || process.cwd();
+  }
+
+  public setCwd(newCwd: string): void {
+    const resolved = path.resolve(newCwd);
+    process.chdir(resolved);
+    this.cwd = resolved;
+    this.snapshotManager = new SnapshotManager(resolved);
+    setActiveSnapshotManager(this.snapshotManager);
+    this.refreshToolsAndSystemPrompt();
+  }
+
+  public async compactContext(): Promise<string | null> {
+    return await this.contextManager.compactIfNeeded();
+  }
+
   private async checkToolPermission(tool: Tool, toolArgs: any): Promise<boolean> {
     if (this.policyEngine) {
       return await this.policyEngine.checkPermission(

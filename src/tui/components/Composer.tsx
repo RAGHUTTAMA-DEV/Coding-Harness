@@ -46,7 +46,13 @@ export function Composer(props: ComposerProps) {
         height={4}
         width="100%"
         border
-        borderColor={props.focused ? props.theme.accent : props.theme.border}
+        borderColor={
+          props.mode === "shell"
+            ? props.theme.warning
+            : props.focused
+            ? props.theme.accent
+            : props.theme.border
+        }
         backgroundColor={props.theme.surface}
         paddingLeft={1}
         paddingRight={1}
@@ -60,6 +66,8 @@ export function Composer(props: ComposerProps) {
           placeholder={
             props.isBusy
               ? "Agent is running... Press Esc or Ctrl+C to interrupt"
+              : props.mode === "shell"
+              ? "Shell mode: enter guarded command (Esc to exit shell mode)..."
               : "Ask Coding-Harness..."
           }
           textColor={props.theme.text}
@@ -79,8 +87,10 @@ export function Composer(props: ComposerProps) {
         paddingLeft={1}
         paddingRight={1}
       >
-        <text fg={props.theme.textMuted}>
-          {props.mode === "shell" ? "! shell mode" : "@ files   / commands   ! shell"}
+        <text fg={props.mode === "shell" ? props.theme.warning : props.theme.textMuted}>
+          {props.mode === "shell"
+            ? "! SHELL MODE (guarded) · Esc to exit"
+            : "@ files   / commands   ! shell"}
         </text>
         <text fg={props.theme.textMuted}>
           {props.role} · {props.model}

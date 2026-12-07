@@ -85,9 +85,18 @@ export class McpClient {
       };
 
       try {
+        const resolvedConfigEnv: Record<string, string> = {};
+        for (const [key, val] of Object.entries(this.config.env || {})) {
+          if (typeof val === "string") {
+            resolvedConfigEnv[key] = val.replace(
+              /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}/g,
+              (_match, varName) => process.env[varName] ?? ""
+            );
+          }
+        }
         const env = {
           ...process.env,
-          ...(this.config.env || {})
+          ...resolvedConfigEnv
         };
 
         this.childProcess = spawn(this.config.command, this.config.args || [], {

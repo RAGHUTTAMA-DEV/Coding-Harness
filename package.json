@@ -6,7 +6,7 @@
     "harness": "./dist/cli/headless.js"
   },
   "scripts": {
-    "start": "bun run src/cli/repl.ts",
+    "start": "bun run src/cli/tui.ts",
     "start:legacy": "bun run src/cli/repl.ts",
     "tui": "bun run src/cli/tui.ts",
     "headless": "bun run src/cli/headless.ts",

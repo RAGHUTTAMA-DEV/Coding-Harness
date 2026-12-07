@@ -1,4 +1,6 @@
 import "@opentui/solid/preload";
+import * as fs from "fs";
+import * as path from "path";
 import { createCliRenderer } from "@opentui/core";
 import { render } from "@opentui/solid";
 import { createComponent } from "solid-js";
@@ -7,10 +9,30 @@ import { tools } from "../tools";
 import { App } from "../tui/app/App";
 import { TerminalLifecycle } from "../tui/app/lifecycle";
 import { ApplicationController } from "../tui/services/applicationController";
+import { loadUserSettings } from "../tui/services/settingsService";
 import { createAppStore } from "../tui/state/appStore";
 
-export async function launchTui(): Promise<void> {
+export function parseTuiArgs(argv: string[]): { cwd?: string } {
+  let cwd: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    if ((argv[i] === "--cwd" || argv[i] === "-C") && i + 1 < argv.length) {
+      cwd = argv[i + 1];
+      i++;
+    } else if (!argv[i].startsWith("-") && !cwd) {
+      cwd = argv[i];
+    }
+  }
+  return { cwd };
+}
+
+export async function launchTui(argv: string[] = process.argv.slice(2)): Promise<void> {
   const lifecycle = new TerminalLifecycle();
+  const parsedArgs = parseTuiArgs(argv);
+  const targetCwd = parsedArgs.cwd ? path.resolve(parsedArgs.cwd) : process.cwd();
+  if (!fs.existsSync(targetCwd) || !fs.statSync(targetCwd).isDirectory()) {
+    process.stderr.write(`Target directory does not exist: ${targetCwd}\n`);
+    process.exit(1);
+  }
 
   const cleanupAndExit = (code: number = 0, error?: unknown) => {
     lifecycle.restore();
@@ -33,10 +55,12 @@ export async function launchTui(): Promise<void> {
 
   try {
     const runtime = await bootstrapInteractiveRuntime({
+      cwd: targetCwd,
       silent: true,
       connectMcp: true
     });
 
+    const settings = loadUserSettings();
     const store = createAppStore({
       activeSessionId: runtime.sessionId,
       activeWorkspace: runtime.cwd,
@@ -44,8 +68,12 @@ export async function launchTui(): Promise<void> {
       activeAgentRole: "Build",
       executionMode: runtime.agent.getToolExecutionMode(),
       toolCount: tools.length,
-      tokenLimit: runtime.agent.getTokenThreshold()
+      tokenLimit: runtime.agent.getTokenThreshold(),
+      theme: settings.theme
     });
+    if (settings.showToolDetails) {
+      store.actions.toggleToolDetails();
+    }
 
     const controller = new ApplicationController(runtime, store, () => cleanupAndExit(0));
 

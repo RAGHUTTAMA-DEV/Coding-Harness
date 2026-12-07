@@ -16,6 +16,13 @@ export interface CommandContext {
   rawInput: string;
 }
 
+export interface CommandArgumentSuggestion {
+  value: string;
+  description?: string;
+  /** If true, Tab keeps trailing space/slash for further completion instead of submitting */
+  drillable?: boolean;
+}
+
 export interface CommandDefinition {
   id: string;
   name: string;
@@ -30,6 +37,11 @@ export interface CommandDefinition {
   requiresConfirmation?: boolean | ((args: string[]) => boolean);
   confirmationMessage?: (args: string[]) => string;
   showInPalette?: boolean;
+  getArgumentSuggestions?: (
+    app: ApplicationController,
+    currentArg: string,
+    argsSoFar: string[]
+  ) => CommandArgumentSuggestion[];
   execute: (context: CommandContext) => Promise<void>;
 }
 

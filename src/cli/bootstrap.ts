@@ -159,14 +159,23 @@ export async function bootstrapInteractiveRuntime(options?: {
   onApprovalRequest?: (request: ApprovalRequest) => Promise<boolean>;
 }): Promise<InteractiveRuntimeContext> {
   const cwd = path.resolve(options?.cwd || process.cwd());
+  const harnessRoot = path.resolve(import.meta.dir, "../..");
+  if (fs.existsSync(cwd)) {
+    process.chdir(cwd);
+  }
   loadWorkspaceEnv(cwd);
+  if (harnessRoot !== cwd) {
+    loadWorkspaceEnv(harnessRoot);
+  }
 
   const providerRegistry = new ProviderRegistry(cwd);
   const availableModels = buildAvailableModels(providerRegistry);
   const activeModel = resolveInitialModel(cwd, availableModels);
   const activeClient = activeModel.buildClient();
 
-  const mcpConfigPath = path.resolve(cwd, ".mcp.json");
+  const cwdMcpPath = path.resolve(cwd, ".mcp.json");
+  const rootMcpPath = path.resolve(harnessRoot, ".mcp.json");
+  const mcpConfigPath = fs.existsSync(cwdMcpPath) ? cwdMcpPath : rootMcpPath;
   const mcpRegistry = new McpServerRegistry([], mcpConfigPath);
   mcpRegistry.loadFromFile();
 

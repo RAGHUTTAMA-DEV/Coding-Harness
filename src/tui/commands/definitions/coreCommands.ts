@@ -32,11 +32,28 @@ export function createCoreCommands(): CommandDefinition[] {
       aliases: ["session", "resume"],
       description: "Browse and resume persisted sessions",
       category: "Session",
-      usage: "/sessions",
+      usage: "/sessions [new|<session-id>]",
       shortcut: "Ctrl+X L",
       canRunWhileBusy: false,
-      execute: async ({ app }) => {
-        app.openOverlay("sessions");
+      getArgumentSuggestions: (_app, currentArg) => {
+        const q = currentArg.toLowerCase();
+        const opts = [
+          { value: "new", description: "Start a new session" },
+          { value: "browse", description: "Open interactive session browser" }
+        ];
+        return opts.filter((o) => !q || o.value.includes(q));
+      },
+      execute: async ({ app, args }) => {
+        const sub = args[0]?.trim();
+        if (!sub || sub.toLowerCase() === "browse") {
+          app.openOverlay("sessions");
+          return;
+        }
+        if (sub.toLowerCase() === "new") {
+          app.startNewSession();
+          return;
+        }
+        await app.switchSession(sub);
       }
     },
     {
@@ -45,11 +62,38 @@ export function createCoreCommands(): CommandDefinition[] {
       aliases: ["model"],
       description: "Browse and switch configured models",
       category: "Model and agent",
-      usage: "/models",
+      usage: "/models [model-name]",
       shortcut: "Ctrl+X M",
       canRunWhileBusy: false,
-      execute: async ({ app }) => {
-        app.openOverlay("models");
+      getArgumentSuggestions: (app, currentArg) => {
+        const q = currentArg.toLowerCase();
+        return app.runtime.availableModels
+          .filter(
+            (m) =>
+              !q ||
+              m.label.toLowerCase().includes(q) ||
+              m.model.toLowerCase().includes(q) ||
+              m.provider.toLowerCase().includes(q)
+          )
+          .map((m) => ({ value: m.id, description: m.label }));
+      },
+      execute: async ({ app, args }) => {
+        const target = args.join(" ").trim();
+        if (!target) {
+          app.openOverlay("models");
+          return;
+        }
+        const match = app.runtime.availableModels.find(
+          (m) =>
+            m.id.toLowerCase() === target.toLowerCase() ||
+            m.label.toLowerCase() === target.toLowerCase() ||
+            m.model.toLowerCase() === target.toLowerCase()
+        );
+        if (!match) {
+          app.openOverlay("models");
+          return;
+        }
+        await app.switchModel(match);
       }
     },
     {
@@ -58,11 +102,23 @@ export function createCoreCommands(): CommandDefinition[] {
       aliases: ["agent", "role"],
       description: "Select active agent role (Build or Plan)",
       category: "Model and agent",
-      usage: "/agents",
+      usage: "/agents [build|plan]",
       shortcut: "Ctrl+X A",
       canRunWhileBusy: false,
-      execute: async ({ app }) => {
-        app.openOverlay("agents");
+      getArgumentSuggestions: (app, currentArg) => {
+        const q = currentArg.toLowerCase();
+        return app.agentService
+          .listPrimaryRoles()
+          .filter((r) => !q || r.id.includes(q) || r.name.toLowerCase().includes(q))
+          .map((r) => ({ value: r.id, description: r.description }));
+      },
+      execute: async ({ app, args }) => {
+        const roleId = args[0]?.trim();
+        if (!roleId) {
+          app.openOverlay("agents");
+          return;
+        }
+        app.switchAgentRole(roleId);
       }
     },
     {
@@ -72,6 +128,13 @@ export function createCoreCommands(): CommandDefinition[] {
       category: "Tools and execution",
       usage: "/mode [sequential|parallel]",
       canRunWhileBusy: false,
+      getArgumentSuggestions: (_app, currentArg) => {
+        const q = currentArg.toLowerCase();
+        return [
+          { value: "parallel", description: "Run approved tools concurrently" },
+          { value: "sequential", description: "Run tools one at a time" }
+        ].filter((o) => !q || o.value.startsWith(q));
+      },
       execute: async ({ app, args }) => {
         const arg = args[0]?.toLowerCase();
         if (arg && arg !== "sequential" && arg !== "parallel") {
@@ -90,6 +153,18 @@ export function createCoreCommands(): CommandDefinition[] {
       category: "Workspace",
       usage: "/snapshot <create|list|diff|restore> [id|description]",
       canRunWhileBusy: false,
+      getArgumentSuggestions: (_app, currentArg, argsSoFar) => {
+        if (argsSoFar.length === 0) {
+          const q = currentArg.toLowerCase();
+          return [
+            { value: "list", description: "List saved snapshots" },
+            { value: "create", description: "Create a new workspace snapshot" },
+            { value: "diff", description: "Show diff against a snapshot" },
+            { value: "restore", description: "Restore workspace to a snapshot" }
+          ].filter((o) => !q || o.value.startsWith(q));
+        }
+        return [];
+      },
       requiresConfirmation: (args) => args[0]?.toLowerCase() === "restore",
       confirmationMessage: (args) =>
         `Restore workspace to snapshot "${args[1] || ""}"? Uncommitted changes may be overwritten.`,
@@ -161,6 +236,17 @@ export function createCoreCommands(): CommandDefinition[] {
       category: "Workspace",
       usage: "/checkpoint <create|list|restore> [id|description]",
       canRunWhileBusy: false,
+      getArgumentSuggestions: (_app, currentArg, argsSoFar) => {
+        if (argsSoFar.length === 0) {
+          const q = currentArg.toLowerCase();
+          return [
+            { value: "list", description: "List saved checkpoints" },
+            { value: "create", description: "Create a conversation checkpoint" },
+            { value: "restore", description: "Restore conversation and workspace" }
+          ].filter((o) => !q || o.value.startsWith(q));
+        }
+        return [];
+      },
       requiresConfirmation: (args) => args[0]?.toLowerCase() === "restore",
       confirmationMessage: (args) =>
         `Restore conversation and workspace to checkpoint "${args[1] || ""}"?`,
@@ -216,6 +302,213 @@ export function createCoreCommands(): CommandDefinition[] {
         app.store.actions.addSystemMessage(
           "Usage: /checkpoint <create|list|restore> [id|description]"
         );
+      }
+    },
+    {
+      id: "details",
+      name: "details",
+      description: "Toggle expanded tool arguments and output details",
+      category: "Tools and execution",
+      usage: "/details",
+      canRunWhileBusy: true,
+      execute: async ({ app }) => {
+        app.store.actions.toggleToolDetails();
+        const next = app.store.state.showToolDetails;
+        app.store.actions.addSystemMessage(
+          `Tool details ${next ? "expanded" : "collapsed"}.`
+        );
+      }
+    },
+    {
+      id: "cd",
+      name: "cd",
+      aliases: ["cwd", "project"],
+      description: "Change active workspace directory (or show current)",
+      category: "Workspace",
+      usage: "/cd [path]",
+      canRunWhileBusy: false,
+      getArgumentSuggestions: (app, currentArg) => {
+        return app.workspaceService
+          .searchDirectories(currentArg, 25)
+          .map((dir) => ({ value: dir, drillable: true }));
+      },
+      execute: async ({ app, args }) => {
+        app.changeDirectory(args.join(" "));
+      }
+    },
+    {
+      id: "diff",
+      name: "diff",
+      description: "Open current workspace git diff viewer",
+      category: "Workspace",
+      usage: "/diff",
+      canRunWhileBusy: true,
+      execute: async ({ app }) => {
+        app.openOverlay("diff");
+      }
+    },
+    {
+      id: "editor",
+      name: "editor",
+      description: "Edit current draft in $VISUAL or $EDITOR",
+      category: "Tools and execution",
+      usage: "/editor",
+      shortcut: "Ctrl+X E",
+      canRunWhileBusy: false,
+      execute: async ({ app }) => {
+        app.openInExternalEditor();
+      }
+    },
+    {
+      id: "mcp",
+      name: "mcp",
+      description: "Inspect and manage configured MCP servers",
+      category: "MCP and integrations",
+      usage: "/mcp",
+      canRunWhileBusy: false,
+      execute: async ({ app }) => {
+        app.openOverlay("mcp");
+      }
+    },
+    {
+      id: "theme",
+      name: "theme",
+      description: "Switch between dark and light themes",
+      category: "Appearance",
+      usage: "/theme [dark|light]",
+      shortcut: "Ctrl+X T",
+      canRunWhileBusy: true,
+      getArgumentSuggestions: (_app, currentArg) => {
+        const q = currentArg.toLowerCase();
+        return [
+          { value: "dark", description: "Default dark theme" },
+          { value: "light", description: "Light theme" }
+        ].filter((o) => !q || o.value.startsWith(q));
+      },
+      execute: async ({ app, args }) => {
+        const target = args[0]?.toLowerCase();
+        if (target === "dark" || target === "light") {
+          app.setTheme(target);
+          return;
+        }
+        app.openOverlay("theme");
+      }
+    },
+    {
+      id: "compact",
+      name: "compact",
+      description: "Compact session conversation context",
+      category: "Session",
+      usage: "/compact",
+      shortcut: "Ctrl+X C",
+      canRunWhileBusy: false,
+      execute: async ({ app }) => {
+        const summary = await app.runtime.agent.compactContext();
+        app.store.actions.addSystemMessage(
+          summary ? `Context compacted: ${summary}` : "Context is already within threshold."
+        );
+      }
+    },
+    {
+      id: "clear",
+      name: "clear",
+      description: "Clear visible conversation view (keeps saved session on disk)",
+      category: "Session",
+      usage: "/clear",
+      canRunWhileBusy: false,
+      execute: async ({ app }) => {
+        app.store.actions.clearVisibleMessages();
+        app.store.actions.addSystemMessage(
+          "Cleared visible conversation view. Persisted session history on disk is unchanged (use /new for a new session)."
+        );
+      }
+    },
+    {
+      id: "export",
+      name: "export",
+      description: "Export current transcript to Markdown",
+      category: "Session",
+      usage: "/export [relative-path.md]",
+      canRunWhileBusy: true,
+      execute: async ({ app, args }) => {
+        await app.exportTranscript(args[0]);
+      }
+    },
+    {
+      id: "tab",
+      name: "tab",
+      description: "Manage session tabs (new, next, prev, close, reopen)",
+      category: "Session",
+      usage: "/tab <new|next|prev|close|reopen>",
+      canRunWhileBusy: false,
+      getArgumentSuggestions: (_app, currentArg) => {
+        const q = currentArg.toLowerCase();
+        return [
+          { value: "new", description: "Open a new session tab" },
+          { value: "next", description: "Switch to next tab" },
+          { value: "prev", description: "Switch to previous tab" },
+          { value: "close", description: "Close current tab" },
+          { value: "reopen", description: "Reopen last closed tab" }
+        ].filter((o) => !q || o.value.startsWith(q));
+      },
+      execute: async ({ app, args }) => {
+        const sub = (args[0] || "new").toLowerCase();
+        if (sub === "new") {
+          app.createTab();
+          return;
+        }
+        if (sub === "next") {
+          app.switchAdjacentTab("next");
+          return;
+        }
+        if (sub === "prev") {
+          app.switchAdjacentTab("prev");
+          return;
+        }
+        if (sub === "close") {
+          app.closeCurrentTab();
+          return;
+        }
+        if (sub === "reopen") {
+          app.reopenLastClosedTab();
+          return;
+        }
+        app.store.actions.addSystemMessage(
+          "Usage: /tab <new|next|prev|close|reopen>"
+        );
+      }
+    },
+    {
+      id: "sidebar",
+      name: "sidebar",
+      description: "Toggle contextual sidebar on wide terminals",
+      category: "Appearance",
+      usage: "/sidebar",
+      canRunWhileBusy: true,
+      execute: async ({ app }) => {
+        app.store.actions.toggleSidebar();
+      }
+    },
+    {
+      id: "btw",
+      name: "btw",
+      description: "Ask a side question without appending it to session history",
+      category: "Session",
+      usage: "/btw <question>",
+      canRunWhileBusy: false,
+      execute: async ({ app, rawArgs }) => {
+        await app.askSideQuestion(rawArgs);
+      }
+    },
+    {
+      id: "debug",
+      name: "debug",
+      description: "Show sanitized runtime and terminal diagnostics",
+      category: "Help and diagnostics",
+      usage: "/debug",
+      canRunWhileBusy: true,
+      execute: async ({ app }) => {
+        app.openOverlay("debug");
       }
     },
     {

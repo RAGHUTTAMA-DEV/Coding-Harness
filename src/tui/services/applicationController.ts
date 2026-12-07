@@ -1,15 +1,16 @@
 import { InteractiveRuntimeContext, ModelChoice, saveActiveModelChoice } from "../../cli/bootstrap";
 import { ApprovalRequest } from "../../guardrails/types";
-import { SessionStore } from "../../session/sessionStore";
 import { CommandExecutor } from "../commands/executor";
 import { CommandRegistry } from "../commands/registry";
 import { createCoreCommands } from "../commands/definitions/coreCommands";
 import { ConversationMessage, OverlayKind, PendingConfirmation } from "../events/uiEvents";
 import { AppStore } from "../state/appStore";
 import { AgentAdapter } from "./agentAdapter";
+import { SessionService } from "./sessionService";
 
 export class ApplicationController {
   public readonly agentAdapter: AgentAdapter;
+  public readonly sessionService: SessionService;
   public readonly commandRegistry: CommandRegistry;
   public readonly commandExecutor: CommandExecutor;
   private approvalCounter = 0;
@@ -21,6 +22,7 @@ export class ApplicationController {
     onExit?: () => void
   ) {
     this.onExitCallback = onExit;
+    this.sessionService = new SessionService();
     this.agentAdapter = new AgentAdapter(runtime.agent, (event) => {
       this.store.actions.applyRuntimeEvent(event);
     });
@@ -120,22 +122,21 @@ export class ApplicationController {
     }
     const previousId = this.store.state.activeSessionId;
     try {
-      // Persist current session if it has messages
       const currentHistory = this.agentAdapter.getHistory();
       if (currentHistory.length > 0 && previousId) {
-        await SessionStore.saveSession(previousId, currentHistory);
+        await this.sessionService.saveSession(previousId, currentHistory);
       }
 
-      const loaded = await SessionStore.loadSession(sessionId);
-      if (loaded.length === 0) {
+      const loaded = await this.sessionService.loadSession(sessionId);
+      if (!loaded.ok) {
         this.store.actions.addSystemMessage(
-          `Session "${sessionId}" is empty or could not be loaded.`
+          `Failed to load session "${sessionId}": ${loaded.error} (retained "${previousId}").`
         );
         return false;
       }
 
-      this.agentAdapter.setHistory(loaded);
-      const uiMessages: ConversationMessage[] = loaded
+      this.agentAdapter.setHistory(loaded.messages);
+      const uiMessages: ConversationMessage[] = loaded.messages
         .filter((m) => m.role === "user" || m.role === "assistant")
         .map((m, idx) => ({
           id: `resumed_${idx}_${Date.now()}`,
@@ -146,15 +147,42 @@ export class ApplicationController {
 
       this.store.actions.setSession(sessionId, uiMessages);
       this.store.actions.addSystemMessage(
-        `Resumed session "${sessionId}" (${loaded.length} messages).`
+        loaded.isEmpty
+          ? `Switched to empty session "${sessionId}".`
+          : `Resumed session "${sessionId}" (${loaded.messages.length} messages${loaded.hasBranches ? ", branched" : ""}).`
       );
       return true;
     } catch (err: any) {
       this.store.actions.addSystemMessage(
-        `Failed to switch to session "${sessionId}": ${err?.message || String(err)}`
+        `Failed to switch to session "${sessionId}": ${err?.message || String(err)} (retained "${previousId}").`
       );
       return false;
     }
+  }
+
+  public async deleteSessionWithConfirmation(sessionId: string): Promise<boolean> {
+    if (this.agentAdapter.isRunning()) {
+      this.store.actions.addSystemMessage("Cannot delete a session while agent is running.");
+      return false;
+    }
+
+    const confirmed = await this.requestConfirmation({
+      title: "Delete Session",
+      message: `Permanently delete session "${sessionId}" from disk?`,
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel"
+    });
+    if (!confirmed) {
+      return false;
+    }
+
+    await this.sessionService.deleteSession(sessionId);
+    if (this.store.state.activeSessionId === sessionId) {
+      this.startNewSession();
+    } else {
+      this.store.actions.addSystemMessage(`Deleted session "${sessionId}".`);
+    }
+    return true;
   }
 
   public async switchModel(choice: ModelChoice): Promise<boolean> {

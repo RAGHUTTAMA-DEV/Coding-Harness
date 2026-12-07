@@ -6,11 +6,15 @@ import { createCoreCommands } from "../commands/definitions/coreCommands";
 import { ConversationMessage, OverlayKind, PendingConfirmation } from "../events/uiEvents";
 import { AppStore } from "../state/appStore";
 import { AgentAdapter } from "./agentAdapter";
+import { AgentService } from "./agentService";
+import { ModelService } from "./modelService";
 import { SessionService } from "./sessionService";
 
 export class ApplicationController {
   public readonly agentAdapter: AgentAdapter;
   public readonly sessionService: SessionService;
+  public readonly modelService: ModelService;
+  public readonly agentService: AgentService;
   public readonly commandRegistry: CommandRegistry;
   public readonly commandExecutor: CommandExecutor;
   private approvalCounter = 0;
@@ -23,6 +27,8 @@ export class ApplicationController {
   ) {
     this.onExitCallback = onExit;
     this.sessionService = new SessionService();
+    this.modelService = new ModelService(runtime.providerRegistry, runtime.availableModels);
+    this.agentService = new AgentService();
     this.agentAdapter = new AgentAdapter(runtime.agent, (event) => {
       this.store.actions.applyRuntimeEvent(event);
     });
@@ -198,6 +204,24 @@ export class ApplicationController {
       this.store.actions.addSystemMessage(
         `Failed to switch model to ${choice.label}: ${err?.message || String(err)}`
       );
+      return false;
+    }
+  }
+
+  public switchAgentRole(roleId: string): boolean {
+    if (this.agentAdapter.isRunning()) {
+      this.store.actions.addSystemMessage("Cannot switch agent role while agent is running.");
+      return false;
+    }
+    try {
+      const role = this.agentService.applyRole(this.runtime.agent, roleId);
+      this.store.actions.setActiveAgentRole(role.name);
+      this.store.actions.addSystemMessage(
+        `Switched active role to ${role.name} (${role.capabilities}).`
+      );
+      return true;
+    } catch (err: any) {
+      this.store.actions.addSystemMessage(err?.message || String(err));
       return false;
     }
   }

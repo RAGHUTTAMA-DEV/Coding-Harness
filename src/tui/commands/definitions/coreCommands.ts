@@ -53,6 +53,19 @@ export function createCoreCommands(): CommandDefinition[] {
       }
     },
     {
+      id: "agents",
+      name: "agents",
+      aliases: ["agent", "role"],
+      description: "Select active agent role (Build or Plan)",
+      category: "Model and agent",
+      usage: "/agents",
+      shortcut: "Ctrl+X A",
+      canRunWhileBusy: false,
+      execute: async ({ app }) => {
+        app.openOverlay("agents");
+      }
+    },
+    {
       id: "mode",
       name: "mode",
       description: "Switch tool execution mode (sequential or parallel)",

@@ -29,6 +29,7 @@ export class Agent {
   public isInterrupted: boolean = false;
   public isRunning: boolean = false;
   private isSubAgent: boolean = false;
+  private readOnly: boolean = false;
   private toolExecutionMode: "sequential" | "parallel";
   private headless: boolean = false;
   private autoConfirm: boolean = false;
@@ -247,7 +248,7 @@ Strict Guidelines:
    */
   private getAvailableToolDefinitions(): any[] {
     let filteredTools = tools;
-    if (this.isSubAgent) {
+    if (this.isSubAgent || this.readOnly) {
       filteredTools = tools.filter(t => !t.isMutating);
     }
     return filteredTools.map(t => ({
@@ -255,6 +256,14 @@ Strict Guidelines:
       description: t.description,
       input_schema: t.input_schema
     }));
+  }
+
+  public setReadOnly(readOnly: boolean): void {
+    this.readOnly = readOnly;
+  }
+
+  public isReadOnly(): boolean {
+    return this.readOnly || this.isSubAgent;
   }
 
   public setApprovalHandler(handler?: (request: ApprovalRequest) => Promise<boolean>): void {
@@ -422,8 +431,8 @@ Strict Guidelines:
               }
 
               if (!parsingFailed) {
-                if (this.isSubAgent && tool.isMutating) {
-                  result = `Error: Sub-agents are restricted from running mutating tools.`;
+                if ((this.isSubAgent || this.readOnly) && tool.isMutating) {
+                  result = `Error: ${this.isSubAgent ? "Sub-agents" : "Read-only mode"} is restricted from running mutating tools.`;
                 } else {
                   // Check permissions (via PolicyEngine guardrails if provided, otherwise PermissionGate)
                   const approved = await this.checkToolPermission(tool, toolArgs);
@@ -505,10 +514,10 @@ Strict Guidelines:
               continue;
             }
 
-            if (this.isSubAgent && tool.isMutating) {
+            if ((this.isSubAgent || this.readOnly) && tool.isMutating) {
               preparedCalls.push({
                 toolCall,
-                errorResult: `Error: Sub-agents are restricted from running mutating tools.`
+                errorResult: `Error: ${this.isSubAgent ? "Sub-agents" : "Read-only mode"} is restricted from running mutating tools.`
               });
               continue;
             }

@@ -172,6 +172,10 @@ export function createAppStore(options: InitialAppStateOptions) {
       setState("activeModel", modelLabel);
     },
 
+    setActiveAgentRole(roleName: string) {
+      setState("activeAgentRole", roleName);
+    },
+
     setExecutionMode(mode: "sequential" | "parallel") {
       setState("executionMode", mode);
     },

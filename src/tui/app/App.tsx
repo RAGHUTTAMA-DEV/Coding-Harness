@@ -6,6 +6,7 @@ import { ConversationView } from "../components/ConversationView";
 import { Header } from "../components/Header";
 import { SlashSuggestions } from "../components/SlashSuggestions";
 import { StatusBar } from "../components/StatusBar";
+import { AgentPicker } from "../overlays/AgentPicker";
 import { CommandPalette } from "../overlays/CommandPalette";
 import { ConfirmDialog } from "../overlays/ConfirmDialog";
 import { HelpDialog } from "../overlays/HelpDialog";
@@ -258,6 +259,10 @@ export function App(props: AppProps) {
 
         <Show when={state.activeOverlay === "models"}>
           <ModelPicker controller={props.controller} theme={theme()} />
+        </Show>
+
+        <Show when={state.activeOverlay === "agents"}>
+          <AgentPicker controller={props.controller} theme={theme()} />
         </Show>
 
         <Show when={state.activeOverlay === "status"}>

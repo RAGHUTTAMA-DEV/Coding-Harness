@@ -35,7 +35,10 @@ It natively orchestrates tool-calling, multi-layered context memory, tree-struct
 
 ## ✨ Features
 
-- **💻 Interactive CLI REPL & Headless Mode**: Live streaming of responses, `💭 Thinking` blocks, tool calls, token/context dashboard, and non-interactive JSON automation (`src/cli/headless.ts`).
+- **💻 Full-Screen V3 Terminal UI, Legacy REPL & Headless Mode**:
+  - **V3 TUI** (`src/cli/tui.ts`, `src/tui/`): Built on OpenTUI + SolidJS with alternate-screen rendering, multiline composer (`Shift+Enter`/`Ctrl+J`), `/` command + argument autocomplete, `Ctrl+P` action palette, `@` file mentions (`@path#start-end`), guarded `!` shell mode, `/cd` workspace switching, session browser & tabs, model/agent pickers, diff viewer, approval cards, MCP manager, dark/light/`NO_COLOR` themes, and responsive sidebar.
+  - **Legacy REPL** (`src/cli/repl.ts`) via `bun run start:legacy`.
+  - **Headless CLI** (`src/cli/headless.ts`) via `bun run headless` (zero TUI dependencies) with structured JSON output.
 - **📝 Safe File Editing & Diff Approval**:
   - Read-before-edit tracking with SHA-256 stale-file conflict detection and atomic writes.
   - Multi-hunk atomic `edits[]`, `replace_all` with occurrence counts, and range-targeted editing (`startLine`/`endLine`) with ±10 line drift recovery.
@@ -62,20 +65,25 @@ It natively orchestrates tool-calling, multi-layered context memory, tree-struct
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                          CLI Layer                               │
-│     Interactive REPL (repl.ts)   │   Headless CLI (headless.ts)  │
-└─────────────────────────────────┬────────────────────────────────┘
-                                  │
-                         ┌────────▼────────┐
-                         │   Agent Core    │
-                         │ (src/agent.ts)  │
-                         └────────┬────────┘
+│  V3 TUI (tui.ts) │ Legacy REPL (repl.ts) │ Headless (headless.ts)│
+└─────────┬───────────────────┬────────────────────────┬───────────┘
+          │                   │                        │
+ ┌────────▼───────────────────▼────────┐               │
+ │  TUI Controller & Adapters (src/tui)│               │
+ │  - Commands, Palette, Pickers, Tabs │               │
+ └──────────────────┬──────────────────┘               │
+                    │                                  │
+           ┌────────▼──────────────────────────────────▼──┐
+           │                 Agent Core                   │
+           │               (src/agent.ts)                 │
+           └──────────────────────┬───────────────────────┘
                                   │
        ┌──────────────────────────┼──────────────────────────┐
        │                          │                          │
 ┌──────▼─────────┐       ┌────────▼────────┐       ┌─────────▼────────┐
-│ ContextManager │       │  Orchestrator   │       │  PolicyEngine &  │
-│ & ProjectMemory│       │ TaskGraph &     │       │  BudgetManager   │
-│ - Compaction   │       │ Git Worktrees   │       │ - Guardrails/Cost│
+│ ContextManager │       │   Snapshots &   │       │  PolicyEngine &  │
+│ & ProjectMemory│       │   Checkpoints   │       │  BudgetManager   │
+│ - Compaction   │       │  (src/snapshots)│       │ - Guardrails/Cost│
 └──────┬─────────┘       └────────┬────────┘       └─────────┬────────┘
        │                          │                          │
        └──────────────────────────┼──────────────────────────┘
@@ -83,7 +91,7 @@ It natively orchestrates tool-calling, multi-layered context memory, tree-struct
                          ┌────────▼────────┐
                          │  Tool Registry  │
                          │ FS / Shell / Git│
-                         │ Repo / MCP / Mem│
+                         │ MCP / Subagent  │
                          └────────┬────────┘
                                   │
 ┌─────────────────────────────────▼────────────────────────────────┐
@@ -148,8 +156,12 @@ Non-secret configuration can be placed in `harness.config.json` (loaded via `src
 
 ## 🚀 Execution Modes
 
-- **Interactive REPL** (`bun start`): Streaming output, `/models`, `/mode` (`parallel` / `sequential`), `clear`, and `Ctrl+C` mid-run steering.
-- **Headless CLI** (`bun run src/cli/headless.ts --task "..." --cwd "..."`): Non-interactive execution with structured JSON output.
+- **Full-Screen V3 TUI** (`bun start` or `bun run tui`):
+  - Target any directory: `bun run tui -- --cwd "C:\path\to\project"` (or run `bun "<repo>/src/cli/tui.ts"` from inside that directory).
+  - **Shortcuts**: `Ctrl+P` command palette, `/` slash commands + argument autocomplete, `@` file mentions, `!` guarded shell mode, `Shift+Enter`/`Ctrl+J` newline, `Esc` close overlay/interrupt, `Ctrl+C` interrupt/exit.
+  - **Commands**: `/help`, `/new`, `/sessions`, `/models`, `/agents`, `/mode`, `/cd`, `/snapshot`, `/checkpoint`, `/diff`, `/details`, `/editor`, `/mcp`, `/theme`, `/compact`, `/clear`, `/export`, `/tab`, `/sidebar`, `/btw`, `/status`, `/debug`, `/exit`.
+- **Legacy Readline REPL** (`bun run start:legacy`): Original `src/cli/repl.ts` interactive prompt.
+- **Headless CLI** (`bun run headless -- --task "..." --cwd "..."`): Non-interactive execution with structured JSON output and zero TUI dependencies.
 
 ---
 
@@ -172,7 +184,7 @@ Non-secret configuration can be placed in `harness.config.json` (loaded via `src
 
 ### Prerequisites
 
-1. Install **Bun** (v1.0+):
+1. Install **Bun** (v1.3.14+ recommended for OpenTUI):
    ```powershell
    powershell -c "irm bun.sh/install.ps1 | iex"
    ```
@@ -197,10 +209,17 @@ bun install
 bun start
 ```
 
+Run against another project directory:
+
+```powershell
+bun run tui -- --cwd "C:\path\to\your-project"
+```
+
 ### Running Tests
 
 ```bash
-bun test
+bun test src/tui/tests
+bun test src/tests
 ```
 
 ---
@@ -211,7 +230,8 @@ bun test
 Coding-harness/
 ├── src/
 │   ├── agent.ts                  # Core execution loop, steering, and turn orchestrator
-│   ├── cli/                      # Interactive REPL, headless CLI, eval/mcp/snapshot CLIs
+│   ├── cli/                      # V3 TUI (tui.ts), bootstrap, legacy REPL, headless, eval/mcp/snapshot CLIs
+│   ├── tui/                      # V3 OpenTUI + SolidJS UI (components, overlays, commands, services, theme, tests)
 │   ├── config/                   # harness.config.json loader & secret stripping
 │   ├── context/                  # ContextManager, compaction, and @mention resolver
 │   ├── evals/                    # TaskLoader, EvalRunner, evaluators, AblationRunner, CiReporter
@@ -219,15 +239,13 @@ Coding-harness/
 │   ├── mcp/                      # MCP client, server registry, OAuth 2.1, hardened tool adapter
 │   ├── memory/                   # ProjectMemory (.harness/memory.json) with revalidation
 │   ├── observability/            # JSONL EventBus & inspection-only RunReplayer
-│   ├── orchestration/            # TaskGraph, RoleConfigs, WorktreeManager, Orchestrator
 │   ├── permissions/              # PermissionGate fallback & diff preview prompts
 │   ├── providers/                # Ollama, Gemini, OpenAI-compatible, Anthropic, ProviderRegistry
-│   ├── repo/                     # RepoIndex, RepoMap, Symbols, Diagnostics, TestSelector
-│   ├── runtime/                  # BudgetManager & BackgroundJobManager
+│   ├── runtime/                  # BudgetManager
 │   ├── session/                  # Append-only JSONL tree SessionStore
 │   ├── snapshots/                # Git/file workspace snapshots & rollback
-│   ├── tools/                    # Built-in tools (FS, shell/jobs, git, repo, orchestration, memory)
-│   └── tests/                    # Unit & integration test suites (including phase1–phase5)
+│   ├── tools/                    # Built-in tools (FS, shell, git/checkpoint, subagent, memory, todo)
+│   └── tests/                    # Core runtime unit & integration test suites
 ├── evals/datasets/coding-harness-v1/ # 30-task benchmark dataset & manifest
 ├── .github/workflows/benchmark.yml   # CI test & benchmark workflow
 ├── FEATURE-ROADMAP (1).md        # Product and feature roadmap
